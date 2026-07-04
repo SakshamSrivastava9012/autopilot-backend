@@ -82,7 +82,6 @@ public class DeploymentPipelineService {
     private final DeploymentPlanner deploymentPlanner;
     private final EnvironmentResolver environmentResolver;
     private final com.autopilot.service.deployment.v5.runtime.verification.engine.RuntimeVerificationPlatformV5 runtimeVerificationPlatformV5;
-    private final com.autopilot.service.deployment.validation.DeploymentValidationSuite deploymentValidationSuite;
     private final com.autopilot.service.deployment.diagnostics.DeploymentRootCauseAnalyzer rootCauseAnalyzer;
     private final ServiceClassifier serviceClassifier;
     private final UniversalNginxGenerator nginxGenerator;
