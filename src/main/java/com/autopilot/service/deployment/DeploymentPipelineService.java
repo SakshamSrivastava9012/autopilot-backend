@@ -81,7 +81,7 @@ public class DeploymentPipelineService {
     private final com.autopilot.analyzer.runtime.FrontendRuntimeStrategyRegistry strategyRegistry;
     private final DeploymentPlanner deploymentPlanner;
     private final EnvironmentResolver environmentResolver;
-    private final com.autopilot.service.deployment.runtime.verification.RuntimeVerificationPlatform runtimeVerificationPlatform;
+    private final com.autopilot.service.deployment.v5.runtime.verification.engine.RuntimeVerificationPlatformV5 runtimeVerificationPlatformV5;
     private final com.autopilot.service.deployment.validation.DeploymentValidationSuite deploymentValidationSuite;
     private final com.autopilot.service.deployment.diagnostics.DeploymentRootCauseAnalyzer rootCauseAnalyzer;
     private final ServiceClassifier serviceClassifier;
@@ -968,25 +968,32 @@ public class DeploymentPipelineService {
             }
             logService.info(did, "DEPLOYING", "=================================");
 
-            logService.info(did, "DEPLOYING", "🛡️ Invoking Runtime Verification Platform (V4)...");
-            java.util.Map<String, Object> verificationContext = new java.util.HashMap<>();
-            verificationContext.put("manifest", manifest);
-            verificationContext.put("deployedServices", deployedServices);
-            verificationContext.put("publicIp", result.getPublicIp());
-            verificationContext.put("accessUrl", accessUrl);
+            logService.info(did, "DEPLOYING", "🛡️ Invoking Runtime Verification Platform (V5)...");
+            java.util.Map<String, Object> runtimeContracts = new java.util.HashMap<>();
+            runtimeContracts.put("publicIp", result.getPublicIp());
+            runtimeContracts.put("accessUrl", accessUrl);
+            runtimeContracts.put("deployedServices", deployedServices);
 
-            com.autopilot.service.deployment.runtime.verification.VerificationReports.DeploymentQualityReport qualityReport =
-                    runtimeVerificationPlatform.executeVerification(verificationContext);
+            com.autopilot.service.deployment.v5.runtime.contract.RuntimeContext v5Context =
+                    new com.autopilot.service.deployment.v5.runtime.contract.RuntimeContext(
+                            did,
+                            manifest,
+                            runtimeContracts,
+                            null,
+                            null,
+                            null
+                    );
 
-            if (!qualityReport.isDeploymentSuccess()) {
-                List<String> errors = new java.util.ArrayList<>();
-                for (com.autopilot.service.deployment.runtime.verification.VerificationReports.RuntimeVerificationReport r : qualityReport.getModuleReports()) {
-                    if (!r.isSuccess() && r.getSeverity() == com.autopilot.service.deployment.runtime.verification.VerificationSeverity.CRITICAL) {
-                        errors.add(r.getModuleName() + ": " + r.getDetails());
-                    }
-                }
+            com.autopilot.service.deployment.v5.runtime.verification.engine.RuntimeVerificationPlatformV5.PlatformVerificationResult verificationResult =
+                    runtimeVerificationPlatformV5.verifyDeployment(v5Context);
+
+            com.autopilot.service.deployment.v5.runtime.verification.report.VerificationReports.DeploymentQualityReport qualityReport =
+                    verificationResult.getQualityReport();
+
+            if (!qualityReport.isSuccessful()) {
+                List<String> errors = new java.util.ArrayList<>(qualityReport.getCriticalFailures());
                 if (errors.isEmpty()) {
-                    errors.add("Unknown critical verification failure.");
+                    errors.add("Unknown critical V5 verification failure.");
                 }
 
                 List<com.autopilot.service.deployment.diagnostics.DeploymentDiagnostics> diagsList = new ArrayList<>();
