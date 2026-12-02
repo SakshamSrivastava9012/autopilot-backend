@@ -61,7 +61,7 @@ public class RuntimeInspectorService {
             String expectedDb = descriptor.databaseContainerName();
             if (containerName != null && !containerName.contains("redis")) {
                 if (!com.autopilot.service.infrastructure.ec2.StatefulWaitEngine.isContainerNameMatching(containerName, expectedApp, expectedDb)) {
-                    throw new IllegalStateException("Assertion Failed: Container mismatch! Expected application '" + expectedApp 
+                    throw new IllegalStateException("Assertion Failed: Container mismatch! Expected application '" + expectedApp
                         + "' or database '" + expectedDb + "', but got: '" + containerName + "'");
                 }
             }

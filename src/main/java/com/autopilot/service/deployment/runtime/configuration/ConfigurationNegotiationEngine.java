@@ -27,21 +27,21 @@ public class ConfigurationNegotiationEngine {
 
     public ConfigurationReports.ConfigurationNegotiationReport negotiateEnvironment(Map<String, String> repositoryMetadata, Map<String, String> rawEnvironmentVars) {
         System.out.println("🌐 Starting Universal Configuration Negotiation...");
-        
+
         String style = styleDetector.detectStyle(repositoryMetadata);
-        
+
         ConfigurationReports.ConfigurationConflictReport conflictReport = conflictAnalyzer.analyze(rawEnvironmentVars);
         if (conflictReport.isHasConflicts()) {
             System.out.println("  -> " + conflictReport.getResolutionApplied());
         }
-        
+
         ConfigurationContract contract = resolver.resolve(style, rawEnvironmentVars);
-        
+
         ConfigurationReports.EnvironmentValidationReport validationReport = validator.validate(contract);
-        
+
         if (validationReport.isValid()) {
             injector.inject(contract);
-            
+
             // Clean up rawEnvironmentVars based on negotiated style to prevent duplicates/collisions
             if ("SPRING_DATASOURCE".equals(style)) {
                 rawEnvironmentVars.remove("DATABASE_URL");
@@ -58,7 +58,7 @@ public class ConfigurationNegotiationEngine {
                 rawEnvironmentVars.remove("SPRING_REDIS_HOST");
             }
         }
-        
+
         return ConfigurationReports.ConfigurationNegotiationReport.builder()
                 .negotiatedStyle(style)
                 .confidence(95)

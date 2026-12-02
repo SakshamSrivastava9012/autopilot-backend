@@ -13,7 +13,7 @@ public class RuntimeLifecycleEvents {
         private final String deploymentId;
         private final long timestamp;
         private final String containerId;
-        
+
         public ContainerCreatedEvent(String deploymentId, long timestamp, String containerId) {
             this.deploymentId = deploymentId;
             this.timestamp = timestamp;
@@ -28,7 +28,7 @@ public class RuntimeLifecycleEvents {
         private final String deploymentId;
         private final long timestamp;
         private final String containerId;
-        
+
         public ContainerStartedEvent(String deploymentId, long timestamp, String containerId) {
             this.deploymentId = deploymentId;
             this.timestamp = timestamp;
@@ -43,7 +43,7 @@ public class RuntimeLifecycleEvents {
         private final String deploymentId;
         private final long timestamp;
         private final int port;
-        
+
         public PortBoundEvent(String deploymentId, long timestamp, int port) {
             this.deploymentId = deploymentId;
             this.timestamp = timestamp;
@@ -57,7 +57,7 @@ public class RuntimeLifecycleEvents {
     public static class ReadinessConfirmedEvent implements RuntimeLifecycleEvent {
         private final String deploymentId;
         private final long timestamp;
-        
+
         public ReadinessConfirmedEvent(String deploymentId, long timestamp) {
             this.deploymentId = deploymentId;
             this.timestamp = timestamp;
@@ -70,7 +70,7 @@ public class RuntimeLifecycleEvents {
         private final String deploymentId;
         private final long timestamp;
         private final int statusCode;
-        
+
         public HealthConfirmedEvent(String deploymentId, long timestamp, int statusCode) {
             this.deploymentId = deploymentId;
             this.timestamp = timestamp;
@@ -86,7 +86,7 @@ public class RuntimeLifecycleEvents {
         private final long timestamp;
         private final ApplicationRuntimeState failedState;
         private final String reason;
-        
+
         public RuntimeFailureEvent(String deploymentId, long timestamp, ApplicationRuntimeState failedState, String reason) {
             this.deploymentId = deploymentId;
             this.timestamp = timestamp;

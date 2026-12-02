@@ -48,18 +48,18 @@ public class CapabilityBrowserVerifier {
             if (resFile.exists()) {
                 ObjectMapper mapper = new ObjectMapper();
                 Map<String, Object> result = mapper.readValue(resFile, Map.class);
-                
+
                 List<Map<String, Object>> errors = (List<Map<String, Object>>) result.get("errors");
                 if (errors != null && !errors.isEmpty()) {
                     for (Map<String, Object> err : errors) {
                         String type = (String) err.get("type");
                         String url = (String) err.get("url");
                         String msg = (String) err.get("message");
-                        
+
                         String formatted = "FAILED [" + type + "] ";
                         if (url != null) formatted += url + " ";
                         if (msg != null) formatted += "- " + msg;
-                        
+
                         failures.add(formatted);
                     }
                 }
@@ -85,7 +85,7 @@ public class CapabilityBrowserVerifier {
         Path packageJson = dir.resolve("package.json");
         if (!Files.exists(packageJson)) {
             Files.writeString(packageJson, "{ \"name\": \"autopilot-validator\", \"dependencies\": { \"puppeteer\": \"^21.0.0\" } }");
-            
+
             System.out.println("📦 Installing Puppeteer in " + SCRIPT_DIR + " (This may take a minute...)");
             ProcessBuilder pb = new ProcessBuilder("npm", "install");
             pb.directory(dir.toFile());
@@ -158,7 +158,7 @@ public class CapabilityBrowserVerifier {
                 "  fs.writeFileSync(resultFile, JSON.stringify({ errors: errors }, null, 2));\n" +
                 "  process.exit(0);\n" +
                 "})();";
-        
+
         // Always overwrite to ensure latest version
         Files.writeString(scriptPath, script);
     }

@@ -78,7 +78,7 @@ public class HealthCheckService {
         } catch (InterruptedException ignored) {}
 
         String url = buildSingleCheckUrl(publicIp, basePath, healthCheckPath, protocol);
-        
+
         List<Integer> finalStatusCodes = new ArrayList<>(expectedStatusCodes);
         finalStatusCodes.remove(Integer.valueOf(404));
         finalStatusCodes.remove(Integer.valueOf(500));
@@ -116,7 +116,7 @@ public class HealthCheckService {
             String framework
     ) {
         String url = buildSingleCheckUrl(publicIp, basePath, healthCheckPath, protocol);
-        
+
         List<Integer> finalStatusCodes = new ArrayList<>(expectedStatusCodes);
         finalStatusCodes.remove(Integer.valueOf(404));
         finalStatusCodes.remove(Integer.valueOf(500));
@@ -129,7 +129,7 @@ public class HealthCheckService {
                 logService.info(logDeploymentId, "DEPLOYING", "Applying health contract for " + framework + ": expected codes " + finalStatusCodes);
             }
         }
-        
+
         return retryHealthCheckParameterized(url, finalStatusCodes, startupTimeout, retryPolicy, logDeploymentId);
     }
 
@@ -162,7 +162,7 @@ public class HealthCheckService {
         String path = basePath != null ? basePath : "";
 
         List<String> urls = new ArrayList<>();
-        
+
         // Prioritize custom/framework healthCheckPath first
         if (healthCheckPath != null && !healthCheckPath.isEmpty() && !healthCheckPath.equals("/")) {
             urls.add(base + path + healthCheckPath);
@@ -521,7 +521,7 @@ public class HealthCheckService {
 
         // 2. Extract asset URLs
         List<String> assetUrls = new java.util.ArrayList<>();
-        
+
         java.util.regex.Pattern linkPattern = java.util.regex.Pattern.compile(
             "(?:src|href|srcset|poster|manifest)\\s*=\\s*\"([^\"]+)\""
         );
@@ -628,12 +628,12 @@ public class HealthCheckService {
                     }
 
                     if (mimeType != null && mimeType.toLowerCase().contains("text/html")) {
-                        throw new RuntimeException("Post-deploy verification failed: Asset " + assetUrl 
+                        throw new RuntimeException("Post-deploy verification failed: Asset " + assetUrl
                                 + " returned HTML instead of the correct asset MIME type (MIME type mismatch)");
                     }
 
                     if (bodyPrefix.trim().toLowerCase().startsWith("<!doctype html") || bodyPrefix.trim().toLowerCase().startsWith("<html")) {
-                        throw new RuntimeException("Post-deploy verification failed: Asset " + assetUrl 
+                        throw new RuntimeException("Post-deploy verification failed: Asset " + assetUrl
                                 + " body content starts with HTML markup, indicating illegal SPA fallback");
                     }
                 }

@@ -42,8 +42,8 @@ public class ContainerStrategies {
 
         @Override
         public void populateEnvironment(FrameworkMetadata metadata, Map<String, String> envMap, String awsRegion) {
-            envMap.putIfAbsent("DJANGO_SETTINGS_MODULE", "config.settings.production");
             envMap.putIfAbsent("DEBUG", "false");
+            envMap.putIfAbsent("PYTHONUNBUFFERED", "1");
         }
     }
 

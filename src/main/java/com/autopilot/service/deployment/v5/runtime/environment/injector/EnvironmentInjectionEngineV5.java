@@ -119,13 +119,32 @@ public class EnvironmentInjectionEngineV5 {
         return new InjectionResult(containerEnvironment, snapshot, injectionReport, mappingReport, sanitizationReport, secretReport);
     }
 
-    @lombok.Value
     public static class InjectionResult {
-        ContainerEnvironment containerEnvironment;
-        RuntimeEnvironmentSnapshot snapshot;
-        EnvironmentReports.EnvironmentInjectionReport injectionReport;
-        EnvironmentReports.FrameworkMappingReport mappingReport;
-        EnvironmentReports.ConfigurationSanitizationReport sanitizationReport;
-        EnvironmentReports.SecretResolutionReport secretReport;
+        private final ContainerEnvironment containerEnvironment;
+        private final RuntimeEnvironmentSnapshot snapshot;
+        private final EnvironmentReports.EnvironmentInjectionReport injectionReport;
+        private final EnvironmentReports.FrameworkMappingReport mappingReport;
+        private final EnvironmentReports.ConfigurationSanitizationReport sanitizationReport;
+        private final EnvironmentReports.SecretResolutionReport secretReport;
+
+        public InjectionResult(ContainerEnvironment containerEnvironment, RuntimeEnvironmentSnapshot snapshot,
+                               EnvironmentReports.EnvironmentInjectionReport injectionReport,
+                               EnvironmentReports.FrameworkMappingReport mappingReport,
+                               EnvironmentReports.ConfigurationSanitizationReport sanitizationReport,
+                               EnvironmentReports.SecretResolutionReport secretReport) {
+            this.containerEnvironment = containerEnvironment;
+            this.snapshot = snapshot;
+            this.injectionReport = injectionReport;
+            this.mappingReport = mappingReport;
+            this.sanitizationReport = sanitizationReport;
+            this.secretReport = secretReport;
+        }
+
+        public ContainerEnvironment getContainerEnvironment() { return containerEnvironment; }
+        public RuntimeEnvironmentSnapshot getSnapshot() { return snapshot; }
+        public EnvironmentReports.EnvironmentInjectionReport getInjectionReport() { return injectionReport; }
+        public EnvironmentReports.FrameworkMappingReport getMappingReport() { return mappingReport; }
+        public EnvironmentReports.ConfigurationSanitizationReport getSanitizationReport() { return sanitizationReport; }
+        public EnvironmentReports.SecretResolutionReport getSecretReport() { return secretReport; }
     }
 }

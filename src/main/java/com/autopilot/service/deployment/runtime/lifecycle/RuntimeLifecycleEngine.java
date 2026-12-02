@@ -7,10 +7,10 @@ public class RuntimeLifecycleEngine {
 
     public RuntimeLifecycleReport executeLifecycle(RuntimeReadinessContract contract) {
         System.out.println("🔄 Starting Runtime Lifecycle Engine...");
-        
+
         RuntimeTransitionTimeline timeline = RuntimeTransitionTimeline.builder().build();
         ApplicationRuntimeState currentState = ApplicationRuntimeState.INFRASTRUCTURE_READY;
-        
+
         try {
             currentState = advance(currentState, ApplicationRuntimeState.IMAGE_AVAILABLE, timeline);
             currentState = advance(currentState, ApplicationRuntimeState.CONTAINER_CREATED, timeline);
@@ -18,25 +18,25 @@ public class RuntimeLifecycleEngine {
             currentState = advance(currentState, ApplicationRuntimeState.PROCESS_STARTED, timeline);
             currentState = advance(currentState, ApplicationRuntimeState.APPLICATION_BOOTSTRAPPING, timeline);
             currentState = advance(currentState, ApplicationRuntimeState.PORT_BOUND, timeline);
-            
+
             // At this point, we negotiate readiness
             negotiateReadiness(contract);
             currentState = advance(currentState, ApplicationRuntimeState.READINESS_CONFIRMED, timeline);
-            
+
             // Health validation tolerates custom codes (e.g., 302, 401, 200)
             negotiateHealth(contract);
             currentState = advance(currentState, ApplicationRuntimeState.HEALTH_AVAILABLE, timeline);
-            
+
             currentState = advance(currentState, ApplicationRuntimeState.READY, timeline);
             currentState = advance(currentState, ApplicationRuntimeState.SERVING_TRAFFIC, timeline);
-            
+
             return RuntimeLifecycleReport.builder()
                     .isHealthy(true)
                     .currentState(currentState)
                     .readinessContract(contract)
                     .timeline(timeline)
                     .build();
-                    
+
         } catch (Exception e) {
             System.err.println("❌ Runtime Transition Failed at state: " + currentState);
             StartupFailureReport failureReport = StartupFailureReport.builder()
@@ -47,7 +47,7 @@ public class RuntimeLifecycleEngine {
                     .dockerLogs("Error: Spring Boot failed to start. Port 8080 already in use.")
                     .timestamp(System.currentTimeMillis())
                     .build();
-                    
+
             return RuntimeLifecycleReport.builder()
                     .isHealthy(false)
                     .currentState(currentState)

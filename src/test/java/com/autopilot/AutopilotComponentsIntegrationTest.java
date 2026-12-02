@@ -52,9 +52,9 @@ public class AutopilotComponentsIntegrationTest {
         // 1. Test Spring Boot Detection
         Path springDir = tempDir.resolve("spring-service");
         Files.createDirectories(springDir);
-        Files.writeString(springDir.resolve("pom.xml"), 
+        Files.writeString(springDir.resolve("pom.xml"),
                 "<project><dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot</artifactId></dependency></dependencies></project>");
-        
+
         List<String> springFiles = List.of("spring-service/pom.xml");
         FrameworkDetector springDetector = detectorFactory.getDetector(springDir, springFiles);
         assertNotNull(springDetector);
@@ -66,9 +66,9 @@ public class AutopilotComponentsIntegrationTest {
         // 2. Test React Vite Detection
         Path reactDir = tempDir.resolve("react-service");
         Files.createDirectories(reactDir);
-        Files.writeString(reactDir.resolve("package.json"), 
+        Files.writeString(reactDir.resolve("package.json"),
                 "{\"dependencies\": {\"react\": \"^18.2.0\", \"vite\": \"^4.0.0\"}}");
-        
+
         List<String> reactFiles = List.of("react-service/package.json");
         FrameworkDetector reactDetector = detectorFactory.getDetector(reactDir, reactFiles);
         assertNotNull(reactDetector);
@@ -81,7 +81,7 @@ public class AutopilotComponentsIntegrationTest {
         Path goDir = tempDir.resolve("go-service");
         Files.createDirectories(goDir);
         Files.writeString(goDir.resolve("go.mod"), "module go-service");
-        
+
         List<String> goFiles = List.of("go-service/go.mod");
         FrameworkDetector goDetector = detectorFactory.getDetector(goDir, goFiles);
         assertNotNull(goDetector);
@@ -95,7 +95,7 @@ public class AutopilotComponentsIntegrationTest {
         Deployment managed = new Deployment();
         managed.setDeploymentMode("MANAGED");
         managed.setAwsRegion("us-west-2");
-        
+
         CredentialResolverService.ResolvedCredentials resManaged = credentialResolverService.resolve(managed);
         assertNotNull(resManaged);
         assertEquals("ap-south-1", resManaged.region());
@@ -369,7 +369,7 @@ public class AutopilotComponentsIntegrationTest {
     void testRepositoryRootContainingApplication(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("package.json"), "{\"dependencies\": {\"react\": \"^18.0.0\", \"vite\": \"^4.0.0\"}}");
         Files.writeString(tempDir.resolve("index.html"), "<html></html>");
-        
+
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(1, res.getServices().size());
         assertEquals("react_vite", res.getServices().get(0).getFramework());
@@ -382,10 +382,11 @@ public class AutopilotComponentsIntegrationTest {
         Files.createDirectories(feDir);
         Files.writeString(feDir.resolve("package.json"), "{\"dependencies\": {\"react\": \"^18.0.0\", \"vite\": \"^4.0.0\"}}");
         Files.writeString(feDir.resolve("index.html"), "<html></html>");
-        
+
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(1, res.getServices().size());
-        assertEquals("frontend", res.getServices().get(0).getServiceId());
+        assertEquals("frontend", res.getServices().get(0).getDisplayName());
+        assertTrue(res.getServices().get(0).getServiceId().startsWith("svc_"));
         assertEquals(feDir.toAbsolutePath().normalize().toString(), res.getServices().get(0).getServiceRoot());
     }
 
@@ -395,10 +396,11 @@ public class AutopilotComponentsIntegrationTest {
         Files.createDirectories(feDir);
         Files.writeString(feDir.resolve("package.json"), "{\"dependencies\": {\"react\": \"^18.0.0\", \"vite\": \"^4.0.0\"}}");
         Files.writeString(feDir.resolve("index.html"), "<html></html>");
-        
+
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(1, res.getServices().size());
-        assertEquals("web", res.getServices().get(0).getServiceId());
+        assertEquals("web", res.getServices().get(0).getDisplayName());
+        assertTrue(res.getServices().get(0).getServiceId().startsWith("svc_"));
         assertEquals(feDir.toAbsolutePath().normalize().toString(), res.getServices().get(0).getServiceRoot());
     }
 
@@ -407,10 +409,11 @@ public class AutopilotComponentsIntegrationTest {
         Path beDir = tempDir.resolve("services/api");
         Files.createDirectories(beDir);
         Files.writeString(beDir.resolve("pom.xml"), "<project><dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter</artifactId></dependency></dependencies></project>");
-        
+
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(1, res.getServices().size());
-        assertEquals("api", res.getServices().get(0).getServiceId());
+        assertEquals("api", res.getServices().get(0).getDisplayName());
+        assertTrue(res.getServices().get(0).getServiceId().startsWith("svc_"));
         assertEquals(beDir.toAbsolutePath().normalize().toString(), res.getServices().get(0).getServiceRoot());
     }
 
@@ -441,7 +444,7 @@ public class AutopilotComponentsIntegrationTest {
 
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(2, res.getServices().size());
-        List<String> names = res.getServices().stream().map(s -> s.getServiceId()).collect(java.util.stream.Collectors.toList());
+        List<String> names = res.getServices().stream().map(s -> s.getDisplayName()).collect(java.util.stream.Collectors.toList());
         assertTrue(names.contains("web"));
         assertTrue(names.contains("api"));
     }
@@ -486,7 +489,8 @@ public class AutopilotComponentsIntegrationTest {
 
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(1, res.getServices().size());
-        assertEquals("api", res.getServices().get(0).getServiceId());
+        assertEquals("api", res.getServices().get(0).getDisplayName());
+        assertTrue(res.getServices().get(0).getServiceId().startsWith("svc_"));
     }
 
     @Test
@@ -498,7 +502,8 @@ public class AutopilotComponentsIntegrationTest {
 
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(1, res.getServices().size());
-        assertEquals("api", res.getServices().get(0).getServiceId());
+        assertEquals("api", res.getServices().get(0).getDisplayName());
+        assertTrue(res.getServices().get(0).getServiceId().startsWith("svc_"));
     }
 
     @Test
@@ -540,9 +545,9 @@ public class AutopilotComponentsIntegrationTest {
         invalidService.setPath(tempDir.toAbsolutePath().toString());
 
         // Call buildSafeSuffix on directory lacking package.json
-        com.autopilot.service.deployment.DockerBuilder.BuildResult res = 
+        com.autopilot.service.deployment.DockerBuilder.BuildResult res =
                 dockerBuilder.buildSafeSuffix(invalidService, "test-deploy", "-svc0");
-        
+
         assertFalse(res.success);
         assertEquals("INVALID_BUILD_CONTEXT", res.errorCategory);
         assertTrue(res.logs.get(0).contains("Expected manifest file package.json is missing"));
@@ -755,7 +760,7 @@ public class AutopilotComponentsIntegrationTest {
 
         com.autopilot.analyzer.model.RepoAnalysisResult res = repoAnalyzerService.analyzeWorkspace(tempDir);
         assertEquals(2, res.getServices().size());
-        
+
         for (com.autopilot.analyzer.model.ServiceConfig service : res.getServices()) {
             assertDoesNotThrow(() -> buildContextValidator.validate(service));
         }

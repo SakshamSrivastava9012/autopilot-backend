@@ -31,7 +31,7 @@ public class DeploymentPlanner {
     public List<com.autopilot.dto.ServiceDescriptor> planServiceDescriptorOrder(List<com.autopilot.dto.ServiceDescriptor> services) {
         Map<String, com.autopilot.dto.ServiceDescriptor> serviceMap = new HashMap<>();
         for (com.autopilot.dto.ServiceDescriptor s : services) {
-            serviceMap.put(s.getId(), s);
+            serviceMap.put(s.getServiceId(), s);
         }
 
         List<com.autopilot.dto.ServiceDescriptor> result = new ArrayList<>();
@@ -39,8 +39,8 @@ public class DeploymentPlanner {
         Set<String> tempVisited = new HashSet<>();
 
         for (com.autopilot.dto.ServiceDescriptor s : services) {
-            if (!visited.contains(s.getId())) {
-                visit(s.getId(), serviceMap, visited, tempVisited, result);
+            if (!visited.contains(s.getServiceId())) {
+                visit(s.getServiceId(), serviceMap, visited, tempVisited, result);
             }
         }
 

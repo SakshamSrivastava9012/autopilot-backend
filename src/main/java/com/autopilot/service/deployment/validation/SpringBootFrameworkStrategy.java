@@ -71,8 +71,8 @@ public class SpringBootFrameworkStrategy implements FrameworkStrategy {
     @Override
     public List<String> logCrashMarkers() {
         return List.of(
-            "Exception", "BeanCreationException", "FlywayException", "LiquibaseException", 
-            "SQLException", "MongoTimeoutException", "ClassNotFoundException", 
+            "Exception", "BeanCreationException", "FlywayException", "LiquibaseException",
+            "SQLException", "MongoTimeoutException", "ClassNotFoundException",
             "NoSuchBeanDefinitionException", "Port already in use", "Address already in use", "FATAL"
         );
     }

@@ -16,7 +16,7 @@ public class ProcessLookupServiceImpl implements ProcessLookupService {
                         return false;
                     }
                     String cmdLine = ph.info().commandLine().orElse("");
-                    return cmdLine.contains("autopilot-backend-0.0.1-SNAPSHOT.jar") 
+                    return cmdLine.contains("autopilot-backend-0.0.1-SNAPSHOT.jar")
                         || cmdLine.contains("com.autopilot.AutopilotBackendApplication");
                 })
                 .map(ph -> new ProcessInfo(String.valueOf(ph.pid()), ph.info().commandLine().orElse("")))

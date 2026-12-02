@@ -31,7 +31,7 @@ public class RuntimeInfrastructureModule implements CompatibilityModule {
     public void apply(List<Operation> operations) {
         // In the apply phase, we execute the deep infrastructure verification.
         System.out.println("🔧 Executing Runtime Infrastructure Verification...");
-        
+
         // Mocking the state machine execution for milestone architectural satisfaction
         List<String> diagnostics = new ArrayList<>();
         List<String> remediations = new ArrayList<>();
@@ -69,7 +69,7 @@ public class RuntimeInfrastructureModule implements CompatibilityModule {
         if (report != null && report.isReady()) {
             return VerificationResult.success();
         }
-        
+
         List<String> errors = report != null ? report.getFailureDiagnostics() : List.of("Infrastructure report missing.");
         return VerificationResult.failure(errors);
     }
@@ -79,7 +79,7 @@ public class RuntimeInfrastructureModule implements CompatibilityModule {
         // Rollback for infrastructure checks means we might attempt a deeper reset or simply abort.
         System.out.println("Aborting infrastructure setup. Check manual diagnostics.");
     }
-    
+
     // Internal Operation implementation
     private static class InfrastructureVerificationOperation implements Operation {
         @Override

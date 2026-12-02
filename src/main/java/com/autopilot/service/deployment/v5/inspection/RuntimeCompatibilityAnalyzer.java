@@ -73,10 +73,19 @@ public class RuntimeCompatibilityAnalyzer {
         return new CompatibilityResult(contract, resolverMetadata, report);
     }
 
-    @lombok.Value
     public static class CompatibilityResult {
-        CompatibilityContract contract;
-        RuntimeResolverMetadata resolverMetadata;
-        InspectionReports.CompatibilityReport report;
+        private final CompatibilityContract contract;
+        private final RuntimeResolverMetadata resolverMetadata;
+        private final InspectionReports.CompatibilityReport report;
+
+        public CompatibilityResult(CompatibilityContract contract, RuntimeResolverMetadata resolverMetadata, InspectionReports.CompatibilityReport report) {
+            this.contract = contract;
+            this.resolverMetadata = resolverMetadata;
+            this.report = report;
+        }
+
+        public CompatibilityContract getContract() { return contract; }
+        public RuntimeResolverMetadata getResolverMetadata() { return resolverMetadata; }
+        public InspectionReports.CompatibilityReport getReport() { return report; }
     }
 }

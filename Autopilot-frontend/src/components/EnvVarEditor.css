@@ -1,0 +1,71 @@
+.env-editor-container {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.env-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.env-editor-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #1D1D1F;
+}
+
+.env-editor-sub {
+  font-size: 0.78rem;
+  color: #86868B;
+}
+
+.env-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.env-editor-empty {
+  border: 1.5px dashed rgba(0, 0, 0, 0.12);
+  border-radius: var(--radius-md);
+  padding: 24px;
+  text-align: center;
+  background: #F5F5F7;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  color: #6E6E73;
+}
+
+.env-editor-empty:hover {
+  border-color: #0071E3;
+  background: #EFF6FF;
+  color: #0071E3;
+}
+
+.env-editor-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.env-editor-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.modal-icon-brand {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #F5F5F7;
+  color: #1D1D1F;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}

@@ -14,7 +14,7 @@ public class StaticSiteRuntimeStrategyTest {
     @Test
     public void testStaticSiteRuntimeStrategyNginxConfigWithPrefix() {
         RuntimeStrategies.StaticSiteRuntimeStrategy strategy = new RuntimeStrategies.StaticSiteRuntimeStrategy();
-        
+
         FrameworkMetadata metadataWithPrefix = FrameworkMetadata.builder()
                 .name("test-frontend")
                 .runtimeType(RuntimeType.STATIC)
@@ -23,9 +23,9 @@ public class StaticSiteRuntimeStrategyTest {
                 .outputDirectory("dist")
                 .basePath("/app-12345")
                 .build();
-                
+
         String dockerfile = strategy.generateDockerfile(metadataWithPrefix);
-        
+
         // Assert that rewrite rule is generated and injected into the dynamic nginx config
         assertTrue(dockerfile.contains("rewrite ^/app-12345(/?.*)$ $1 last;"));
     }
@@ -33,7 +33,7 @@ public class StaticSiteRuntimeStrategyTest {
     @Test
     public void testStaticSiteRuntimeStrategyNginxConfigWithoutPrefix() {
         RuntimeStrategies.StaticSiteRuntimeStrategy strategy = new RuntimeStrategies.StaticSiteRuntimeStrategy();
-        
+
         FrameworkMetadata metadataNoPrefix = FrameworkMetadata.builder()
                 .name("test-frontend")
                 .runtimeType(RuntimeType.STATIC)
@@ -42,9 +42,9 @@ public class StaticSiteRuntimeStrategyTest {
                 .outputDirectory("dist")
                 .basePath("/")
                 .build();
-                
+
         String dockerfile = strategy.generateDockerfile(metadataNoPrefix);
-        
+
         // Assert that rewrite rule is NOT generated when basePath is root
         assertFalse(dockerfile.contains("rewrite ^"));
     }

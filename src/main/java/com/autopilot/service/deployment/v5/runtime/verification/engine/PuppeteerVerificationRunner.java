@@ -67,7 +67,7 @@ public class PuppeteerVerificationRunner {
         Path packageJson = dir.resolve("package.json");
         if (!Files.exists(packageJson)) {
             Files.writeString(packageJson, "{ \"name\": \"autopilot-validator\", \"dependencies\": { \"puppeteer\": \"^21.0.0\" } }");
-            
+
             System.out.println("📦 Installing Puppeteer in " + SCRIPT_DIR + " (This may take a minute...)");
             ProcessBuilder pb = new ProcessBuilder("npm", "install");
             pb.directory(dir.toFile());
@@ -124,11 +124,11 @@ public class PuppeteerVerificationRunner {
                     const request = response.request();
                     const status = response.status();
                     const url = response.url();
-                    
+
                     if (url === targetUrl || url === targetUrl + '/' || url.replace(/\\/+$/, '') === targetUrl.replace(/\\/+$/, '')) {
                       pageStatus = status;
                     }
-                    
+
                     requests.push({
                       url: url,
                       resourceType: request.resourceType(),
@@ -160,7 +160,7 @@ public class PuppeteerVerificationRunner {
                   process.exit(0);
                 })();
                 """;
-        
+
         Files.writeString(scriptPath, script);
     }
 }

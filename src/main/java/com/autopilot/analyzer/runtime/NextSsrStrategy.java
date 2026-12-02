@@ -19,7 +19,7 @@ public class NextSsrStrategy implements FrontendRuntimeStrategy {
                 // IMPORTANT: Next.js handles basePath internally. Host Nginx must forward the request
                 // with the prefix (do not append trailing slash to upstream proxy_pass).
                 .proxyPassUrl("http://127.0.0.1:3000")
-                .rewritePrefix(false) 
+                .rewritePrefix(false)
                 .build();
     }
 

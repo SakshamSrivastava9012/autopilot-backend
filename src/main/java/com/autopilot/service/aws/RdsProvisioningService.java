@@ -115,12 +115,12 @@ public class RdsProvisioningService {
                 progressLog.accept("🗄️ RDS: Instance created → " + arn);
             } catch (DbInstanceAlreadyExistsException existing) {
                 progressLog.accept("🗄️ RDS: Instance already exists — reusing and resetting password");
-                
+
                 // The instance might still be creating from a previous recent run.
                 // We must wait for it to be 'available' before we can modify it.
                 progressLog.accept("🗄️ RDS: Waiting for instance to become available...");
                 waitForEndpoint(rdsClient, dbInstanceId, progressLog);
-                
+
                 rdsClient.modifyDBInstance(ModifyDbInstanceRequest.builder()
                         .dbInstanceIdentifier(dbInstanceId)
                         .masterUserPassword(masterPass)
@@ -212,8 +212,8 @@ public class RdsProvisioningService {
                             + " (" + elapsed + "s elapsed)");
                 }
 
-                if ("available".equals(status) && 
-                    instance.endpoint() != null && 
+                if ("available".equals(status) &&
+                    instance.endpoint() != null &&
                     instance.endpoint().address() != null) {
                     return instance.endpoint().address();
                 }

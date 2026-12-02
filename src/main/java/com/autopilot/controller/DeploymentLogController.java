@@ -2,8 +2,8 @@ package com.autopilot.controller;
 
 import com.autopilot.entity.DeploymentLog;
 import com.autopilot.service.log.DeploymentLogService;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
@@ -13,32 +13,31 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * SSE endpoint for real-time deployment log streaming.
- * <p>
- * Flow:
- *   1. Client connects to GET /deploy/{id}/logs/stream
- *   2. Server immediately replays all existing log entries (catch-up)
- *   3. Server subscribes to Redis pub/sub channel for that deployment
- *   4. New log entries are pushed in real-time as SSE events
- *   5. On pipeline completion, a "__COMPLETE__" sentinel closes the stream
  */
-@Slf4j
 @RestController
 @RequestMapping("/deploy")
-@RequiredArgsConstructor
 public class DeploymentLogController {
+
+    private static final Logger log = LoggerFactory.getLogger(DeploymentLogController.class);
 
     private final DeploymentLogService logService;
     private final RedisMessageListenerContainer listenerContainer;
 
+    public DeploymentLogController(DeploymentLogService logService, RedisMessageListenerContainer listenerContainer) {
+        this.logService = logService;
+        this.listenerContainer = listenerContainer;
+    }
+
     /**
      * SSE stream endpoint — long-lived connection for real-time logs.
-     *
-     * @param id  the deployment ID
-     * @return SseEmitter that streams log entries as JSON events
      */
+
+//    this is where the real logs coming from but i still doubut that something failing in between because
+//    the work has been is not 8/10 accurate as per my rating if we foward we can move this good  i am will  be creating new branch
     @GetMapping(value = "/{id}/logs/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamLogs(@PathVariable String id) {
 
@@ -59,14 +58,9 @@ public class DeploymentLogController {
             return emitter;
         }
 
-        // ── 2. Subscribe to Redis pub/sub for live updates ──────────────
-        String channel = DeploymentLogService.channelFor(id);
-        ChannelTopic topic = new ChannelTopic(channel);
-
-        MessageListener listener = (message, pattern) -> {
+        // ── 2. Unified log dispatcher (works for in-memory and Redis) ────
+        Consumer<String> logConsumer = payload -> {
             try {
-                String payload = new String(message.getBody());
-
                 // Sentinel: pipeline finished
                 if ("__COMPLETE__".equals(payload)) {
                     emitter.send(SseEmitter.event()
@@ -85,18 +79,33 @@ public class DeploymentLogController {
                 log.debug("SSE client disconnected for deployment {}", id);
                 emitter.completeWithError(e);
             } catch (IllegalStateException e) {
-                // Emitter already completed/timed out
                 log.debug("Emitter already completed for deployment {}", id);
             }
         };
 
-        // Register the Redis listener
-        listenerContainer.addMessageListener(listener, topic);
+        // Always register in-memory listener so local logs stream in real-time
+        logService.addListener(id, logConsumer);
+
+        // Also register Redis pub/sub if available (gracefully handles offline Redis)
+        String channel = DeploymentLogService.channelFor(id);
+        ChannelTopic topic = new ChannelTopic(channel);
+        MessageListener redisListener = (message, pattern) -> {
+            logConsumer.accept(new String(message.getBody()));
+        };
+
+        try {
+            listenerContainer.addMessageListener(redisListener, topic);
+        } catch (Exception e) {
+            log.warn("Redis pub/sub is not reachable, using in-memory log streaming: {}", e.getMessage());
+        }
 
         // ── 3. Cleanup on disconnect / timeout / completion ─────────────
         Runnable cleanup = () -> {
-            listenerContainer.removeMessageListener(listener, topic);
-            log.debug("Cleaned up Redis listener for deployment {}", id);
+            logService.removeListener(id, logConsumer);
+            try {
+                listenerContainer.removeMessageListener(redisListener, topic);
+            } catch (Exception ignored) {}
+            log.debug("Cleaned up log listeners for deployment {}", id);
         };
 
         emitter.onCompletion(cleanup);
@@ -105,6 +114,7 @@ public class DeploymentLogController {
 
         return emitter;
     }
+
 
     /**
      * REST endpoint to fetch all logs for a deployment (non-streaming, for history).

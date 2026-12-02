@@ -60,8 +60,8 @@ public class StartupModuleV5 implements RuntimeModule {
                         serviceId = primarySvc.getId();
                     }
 
-                    if (primarySvc.getFramework() != null && !primarySvc.getFramework().isBlank()) {
-                        framework = primarySvc.getFramework();
+                    if (primarySvc.getRuntimeExecutionContract() != null && primarySvc.getRuntimeExecutionContract().getFramework() != null && !primarySvc.getRuntimeExecutionContract().getFramework().isBlank()) {
+                        framework = primarySvc.getRuntimeExecutionContract().getFramework();
                     }
                 }
 

@@ -103,7 +103,7 @@ sequenceDiagram
     participant Pipeline
     participant Terraform
     participant SSM
-    
+
     User->>Controller: POST /deploy (Request + Mode)
     Controller->>Service: createDeployment()
     Service->>Service: Save PENDING status
@@ -128,7 +128,7 @@ sequenceDiagram
     participant Service
     participant Resolver
     participant Terraform
-    
+
     User->>Controller: DELETE /deploy/{id}
     Controller->>Service: deleteDeployment()
     Service->>Service: Update status to DESTROYING

@@ -16,6 +16,7 @@ import java.util.*;
 public class AssetPatcherService {
 
     public List<AssetManifestEntry> patchImage(String imageName, String basePath, String workspacePath, String deploymentId) {
+        com.autopilot.service.deployment.validation.PipelineLogger.logEnter("AssetPatcherService", "patchImage", imageName, basePath, workspacePath, deploymentId);
         Path workspace = Path.of(workspacePath);
         Path tempDir = workspace.resolve("temp-patch-" + deploymentId + "-" + UUID.randomUUID().toString().substring(0, 8));
         String tempContainer = "temp-patch-container-" + deploymentId + "-" + UUID.randomUUID().toString().substring(0, 8);
@@ -58,6 +59,7 @@ public class AssetPatcherService {
             }
 
             if (!success) {
+                com.autopilot.service.deployment.validation.PipelineLogger.logExit("AssetPatcherService", "patchImage", manifest);
                 return manifest;
             }
 
@@ -175,8 +177,18 @@ public class AssetPatcherService {
 
             // 5. Rebuild docker image
             Path dockerfile = tempDir.resolve("Dockerfile");
-            String dockerfileContent = "FROM " + imageName + "\n" +
-                    "COPY " + extractedAppDir.getFileName().toString() + " " + containerDir + "\n";
+            String imageUser = getImageUser(imageName);
+            String dockerfileContent;
+            if (imageUser != null && !imageUser.isEmpty()) {
+                dockerfileContent = "FROM " + imageName + "\n" +
+                        "USER root\n" +
+                        "COPY " + extractedAppDir.getFileName().toString() + " " + containerDir + "\n" +
+                        "RUN chown -R " + imageUser + " " + containerDir + "\n" +
+                        "USER " + imageUser + "\n";
+            } else {
+                dockerfileContent = "FROM " + imageName + "\n" +
+                        "COPY " + extractedAppDir.getFileName().toString() + " " + containerDir + "\n";
+            }
             Files.writeString(dockerfile, dockerfileContent);
 
             runCmd("docker build --no-cache -t " + imageName + " " + tempDir.toAbsolutePath().toString());
@@ -198,10 +210,12 @@ public class AssetPatcherService {
             } catch (Exception ignored) {}
         }
 
+        com.autopilot.service.deployment.validation.PipelineLogger.logExit("AssetPatcherService", "patchImage", manifest);
         return manifest;
     }
 
     private void injectRuntimeContext(Path htmlFile, String basePath, String did) {
+        com.autopilot.service.deployment.validation.PipelineLogger.logEnter("AssetPatcherService", "injectRuntimeContext", htmlFile, basePath, did);
         try {
             String content = Files.readString(htmlFile);
 
@@ -223,7 +237,7 @@ public class AssetPatcherService {
                 (function() {
                   const BASE_PATH = "%s";
                   const API_PREFIX = "%s-api";
-                  
+
                   window.__AUTOPILOT__ = {
                     BASE_PATH: BASE_PATH,
                     API_PREFIX: API_PREFIX,
@@ -231,28 +245,28 @@ public class AssetPatcherService {
                     ORIGIN: window.location.origin,
                     DEPLOYMENT_ID: "%s"
                   };
-                  
+
                   function classify(url) {
                     if (!url || typeof url !== 'string') return 'EXTERNAL';
                     if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//') || url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('mailto:') || url.startsWith('tel:')) return 'EXTERNAL';
                     if (!url.startsWith('/')) return 'EXTERNAL';
-                    
+
                     const isPrefixed = (u, p) => u.startsWith(p) && (u.length === p.length || u.charAt(p.length) === '/' || u.charAt(p.length) === '?' || u.charAt(p.length) === '#');
                     if (isPrefixed(url, BASE_PATH)) return 'ALREADY_PREFIXED';
                     if (isPrefixed(url, API_PREFIX)) return 'ALREADY_PREFIXED';
-                    
+
                     const apiRegex = /^\\/(api|rest|graphql|rpc|openapi|swagger|v1|v2)(\\/|$)/i;
                     if (apiRegex.test(url)) return 'API';
-                    
+
                     const oauthRegex = /^\\/(oauth2|login|logout|saml|oidc|connect|authorize|token)(\\/|$)/i;
                     if (oauthRegex.test(url)) return 'OAUTH';
-                    
+
                     const wsRegex = /^\\/(ws|socket|socket\\.io|sockjs)(\\/|$)/i;
                     if (wsRegex.test(url)) return 'WEBSOCKET';
-                    
+
                     const staticRegex = /\\.(png|jpg|jpeg|gif|webp|avif|svg|ico|css|js|mjs|map|json|txt|xml|webmanifest|woff|woff2|ttf|otf|eot|mp4|webm|mp3|wav|pdf)$/i;
                     if (staticRegex.test(url)) return 'STATIC';
-                    
+
                     return 'SPA';
                   }
 
@@ -311,7 +325,7 @@ public class AssetPatcherService {
                       window[name].prototype = Original.prototype;
                     }
                   });
-                  
+
                   if (window.EventSource) {
                     const OriginalEventSource = window.EventSource;
                     window.EventSource = function(url, ...rest) {
@@ -325,7 +339,7 @@ public class AssetPatcherService {
                     };
                     window.EventSource.prototype = OriginalEventSource.prototype;
                   }
-                  
+
                   // 4. navigator.sendBeacon
                   if (navigator && navigator.sendBeacon) {
                     const originalSendBeacon = navigator.sendBeacon;
@@ -342,7 +356,7 @@ public class AssetPatcherService {
                   document.createElement = function(tagName, options) {
                     const el = originalCreateElement.call(document, tagName, options);
                     const tag = tagName.toLowerCase();
-                    
+
                     if (tag === 'img' || tag === 'script' || tag === 'iframe' || tag === 'video' || tag === 'audio' || tag === 'source') {
                       let currentSrc = '';
                       Object.defineProperty(el, 'src', {
@@ -409,9 +423,11 @@ public class AssetPatcherService {
         } catch (Exception e) {
             System.err.println("❌ Failed to inject universal runtime resolver into " + htmlFile + ": " + e.getMessage());
         }
+        com.autopilot.service.deployment.validation.PipelineLogger.logExit("AssetPatcherService", "injectRuntimeContext", null);
     }
 
     private void runCmd(String cmd) throws Exception {
+        com.autopilot.service.deployment.validation.PipelineLogger.logEnter("AssetPatcherService", "runCmd", cmd);
         ProcessBuilder pb = new ProcessBuilder("bash", "-c", cmd);
         pb.redirectErrorStream(true);
         Process p = pb.start();
@@ -425,7 +441,31 @@ public class AssetPatcherService {
         }
         int exit = p.waitFor();
         if (exit != 0) {
+            com.autopilot.service.deployment.validation.PipelineLogger.logExit("AssetPatcherService", "runCmd", exit);
             throw new RuntimeException("Command failed with exit code " + exit + ": " + cmd);
         }
+        com.autopilot.service.deployment.validation.PipelineLogger.logExit("AssetPatcherService", "runCmd", 0);
+    }
+
+    private String getImageUser(String imageName) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder("docker", "inspect", "-f", "{{.Config.User}}", imageName);
+            Process p = pb.start();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String user = reader.readLine();
+                if (user != null && !user.trim().isEmpty()) {
+                    String trimmed = user.trim();
+                    // Validate username/UID format strictly to prevent Dockerfile/shell injection
+                    if (trimmed.matches("^[a-zA-Z0-9_.:-]+$")) {
+                        return trimmed;
+                    } else {
+                        System.err.println("Warning: Config.User '" + trimmed + "' failed safety regex check. Defaulting to safe fallback.");
+                    }
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Failed to inspect image user: " + e.getMessage());
+        }
+        return null;
     }
 }

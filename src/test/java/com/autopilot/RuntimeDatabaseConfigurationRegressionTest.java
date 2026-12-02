@@ -26,7 +26,7 @@ public class RuntimeDatabaseConfigurationRegressionTest {
         // 2. Instantiate MySqlDependencyProvider
         MySqlDependencyProvider provider = new MySqlDependencyProvider(dbConfig);
         assertEquals("autopilot-mysql", provider.start().value());
-        
+
         StartupResult startupResult = provider.waitUntilReady();
         // Check thatMYSQL environment variables are created using ONLY RuntimeDatabaseConfiguration
         assertTrue(startupResult.commands().stream().anyMatch(c -> c.contains("MYSQL_USER=" + dbConfig.username())));
@@ -55,7 +55,7 @@ public class RuntimeDatabaseConfigurationRegressionTest {
 
         // This must run successfully without throwing RuntimeConfigurationMismatchException
         Map<String, String> injectedEnv = injector.generateAndSanitizePayload(contract, "SPRING_BOOT", rawEnv);
-        
+
         // Assert Spring Boot properties match the DB configuration
         assertEquals(dbConfig.username(), injectedEnv.get("SPRING_DATASOURCE_USERNAME"));
         assertEquals(dbConfig.password(), injectedEnv.get("SPRING_DATASOURCE_PASSWORD"));

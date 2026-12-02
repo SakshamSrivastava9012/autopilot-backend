@@ -21,7 +21,7 @@ public class RepositoryIntelligenceEngine {
 
         // In a full implementation, we would check the cache here using repositoryHash.
 
-        RepositoryModel.RepositoryModelBuilder builder = RepositoryModel.builder()
+        RepositoryModel.Builder builder = RepositoryModel.builder()
                 .repositoryPath(repositoryPath)
                 .schemaVersion("v1.0")
                 .generatedAt(System.currentTimeMillis())
@@ -52,7 +52,7 @@ public class RepositoryIntelligenceEngine {
         return model;
     }
 
-    private void mergeResult(RepositoryModel.RepositoryModelBuilder builder, DetectorResult result) {
+    private void mergeResult(RepositoryModel.Builder builder, DetectorResult result) {
         // High confidence threshold (e.g. > 0.5) can be enforced here.
         if (result.getConfidence() < 0.5) {
             return;

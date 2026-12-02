@@ -1,0 +1,246 @@
+.newdeploy-page {
+  padding: 40px 0 80px;
+}
+
+.newdeploy-header {
+  margin-bottom: 36px;
+  text-align: center;
+}
+
+.newdeploy-header h1 {
+  font-size: 2.2rem;
+  letter-spacing: -0.03em;
+  color: #1D1D1F;
+}
+
+.newdeploy-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  margin: 0 auto 40px;
+  padding: 0 10px;
+  max-width: 580px;
+}
+
+.progress-bar {
+  position: absolute;
+  top: 17px;
+  left: 40px;
+  right: 40px;
+  height: 2px;
+  background: #E5E5EA;
+  z-index: 0;
+}
+
+.progress-fill {
+  height: 100%;
+  background: #1D1D1F;
+  transition: width var(--transition-default);
+}
+
+.progress-step {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #86868B;
+}
+
+.progress-dot {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  border: 1.5px solid #D2D2D7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #86868B;
+  font-weight: 600;
+  font-size: 0.85rem;
+  transition: all var(--transition-default);
+}
+
+.progress-step.active .progress-dot {
+  background: #1D1D1F;
+  color: #FFFFFF;
+  border-color: #1D1D1F;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.progress-step.active {
+  color: #1D1D1F;
+  font-weight: 600;
+}
+
+.progress-step.done .progress-dot {
+  background: #E8F8EE;
+  color: #1F883D;
+  border-color: rgba(31, 136, 61, 0.3);
+}
+
+.newdeploy-step {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.step-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.step-section-title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #1D1D1F;
+  letter-spacing: -0.015em;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 640px) {
+  .form-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mode-selector {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 640px) {
+  .mode-selector {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px;
+  background: #FFFFFF;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  text-align: left;
+  transition: all var(--transition-default);
+}
+
+.mode-option:hover {
+  border-color: rgba(0, 0, 0, 0.2);
+  background: #FDFDFE;
+}
+
+.mode-option.active {
+  border-color: #0071E3;
+  box-shadow: 0 0 0 1px #0071E3, 0 4px 14px rgba(0, 113, 227, 0.08);
+  background: #FFFFFF;
+}
+
+.mode-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #F5F5F7;
+  color: #1D1D1F;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.mode-icon.cyan {
+  background: #EFF6FF;
+  color: #0071E3;
+  border-color: rgba(0, 113, 227, 0.15);
+}
+
+.mode-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mode-option-text strong {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #1D1D1F;
+}
+
+.mode-option-text span {
+  font-size: 0.8rem;
+  color: #6E6E73;
+  line-height: 1.45;
+}
+
+.byoc-fields {
+  background: #FFF8EB;
+  border: 1px solid rgba(255, 149, 0, 0.25);
+  padding: 18px;
+  border-radius: var(--radius-md);
+  margin-top: 12px;
+}
+
+.step-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+  background: #F5F5F7;
+  padding: 20px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+@media (max-width: 640px) {
+  .review-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.review-label {
+  font-size: 0.72rem;
+  color: #86868B;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+.review-value {
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: #1D1D1F;
+}

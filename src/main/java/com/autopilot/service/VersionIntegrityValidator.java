@@ -50,7 +50,7 @@ public class VersionIntegrityValidator {
                 String diskChecksum = calculateSha256(file);
                 String runningChecksum = metadataService.getRunningJarChecksum();
                 if (!runningChecksum.equals(diskChecksum)) {
-                    throw new RuntimeException("Runtime Integrity Violation: The running JAR checksum (" + runningChecksum + 
+                    throw new RuntimeException("Runtime Integrity Violation: The running JAR checksum (" + runningChecksum +
                             ") does not match the latest deployed JAR on disk (" + diskChecksum + "). Re-deployment or restart required.");
                 }
             }

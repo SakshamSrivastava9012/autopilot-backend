@@ -3,7 +3,8 @@ package com.autopilot.service.aws;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.services.ecr.EcrClient;
 import software.amazon.awssdk.services.ecr.model.BatchCheckLayerAvailabilityRequest;
@@ -21,9 +22,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Service
-@Slf4j
 public class RegistryUploadEngine {
 
+    private static final Logger log = LoggerFactory.getLogger(RegistryUploadEngine.class);
     private static final ObjectMapper objectMapper = new ObjectMapper();
     private static final Pattern LAYER_PROGRESS_PATTERN = Pattern.compile("^([a-f0-9]{12}):\\s+(Pushing|Pushed|Layer already exists|Preparing|Waiting|Failed)");
 
@@ -72,7 +73,7 @@ public class RegistryUploadEngine {
 
             while (attempt < maxAttempts) {
                 long startAttemptTime = System.currentTimeMillis();
-                
+
                 if (attempt > 0) {
                     session.setTotalRetries(session.getTotalRetries() + 1);
                     long backoffMs = RETRY_DELAYS_MS[attempt - 1];
@@ -114,10 +115,10 @@ public class RegistryUploadEngine {
                     lastExitCode = executeDockerPushWithStreaming(fullImageUri, session, progressLog);
                     success = true;
                     lastErrorMsg = null;
-                    
+
                     long durationMs = System.currentTimeMillis() - startAttemptTime;
                     // 7. Log END PUSH
-                    String endPushMsg = String.format("[END PUSH] Image: %s, Duration: %d ms, Exit Code: 0, Retries: %d", 
+                    String endPushMsg = String.format("[END PUSH] Image: %s, Duration: %d ms, Exit Code: 0, Retries: %d",
                             imageName, durationMs, attempt);
                     log.info(endPushMsg);
                     progressLog.accept("✅ " + endPushMsg);
@@ -126,12 +127,12 @@ public class RegistryUploadEngine {
                 } catch (Exception e) {
                     lastErrorMsg = e.getMessage();
                     long durationMs = System.currentTimeMillis() - startAttemptTime;
-                    
+
                     // Extract exit code if present in the message
                     int exitCode = extractExitCode(lastErrorMsg);
-                    
+
                     // 7. Log END PUSH on failure
-                    String endPushMsg = String.format("[END PUSH] Image: %s, Duration: %d ms, Exit Code: %d, Retries: %d", 
+                    String endPushMsg = String.format("[END PUSH] Image: %s, Duration: %d ms, Exit Code: %d, Retries: %d",
                             imageName, durationMs, exitCode, attempt);
                     log.error(endPushMsg);
                     progressLog.accept("⚠️ " + endPushMsg + ". Reason: " + lastErrorMsg);
@@ -218,7 +219,7 @@ public class RegistryUploadEngine {
             }
 
             int missingCount = localLayers.size() - response.layers().size();
-            progressLog.accept(String.format("   📋 Layer check complete. Found %d existing, %d missing layers.", 
+            progressLog.accept(String.format("   📋 Layer check complete. Found %d existing, %d missing layers.",
                     response.layers().size(), missingCount));
 
         } catch (Exception e) {

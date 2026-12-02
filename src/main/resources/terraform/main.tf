@@ -9,7 +9,7 @@ resource "aws_security_group" "autopilot_sg" {
   name        = "autopilot-${var.deployment_id}"
   description = "Autopilot deployment SG"
 
-  # 🔥 ONLY NGINX PUBLIC
+  #  ONLY NGINX PUBLIC
   ingress {
     from_port   = 80
     to_port     = 80

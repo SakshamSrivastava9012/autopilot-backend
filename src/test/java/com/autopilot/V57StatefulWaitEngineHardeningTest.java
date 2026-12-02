@@ -37,7 +37,7 @@ public class V57StatefulWaitEngineHardeningTest {
                 .status(CommandInvocationStatus.SUCCESS)
                 .standardOutputContent("true;false;false;0;2026-07-04T00:00:00Z;;false;healthy;1234")
                 .build();
-        
+
         // 2. cat /proc/net/tcp returns bound port 8080 (hex 1F90)
         GetCommandInvocationResponse portResp = GetCommandInvocationResponse.builder()
                 .status(CommandInvocationStatus.SUCCESS)

@@ -52,6 +52,7 @@ public class DeploymentRuntimeEngineV5 {
      * Execute a deployment plan described by the DeploymentManifest.
      */
     public RuntimeSnapshot execute(DeploymentManifest manifest) {
+        com.autopilot.service.deployment.v5.runtime.contract.RuntimeAuthority.setBuildCompleted(true);
         String deploymentId = manifest.getDeploymentId() != null ? manifest.getDeploymentId() : UUID.randomUUID().toString();
         System.out.println("⚡ Deployment Runtime Engine V5 — Executing deployment [" + deploymentId + "] (Engine Mode: " + engineMode + ")");
         long startTime = System.currentTimeMillis();

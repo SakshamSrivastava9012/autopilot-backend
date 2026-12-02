@@ -1,0 +1,96 @@
+
+services:
+  # MySQL Database
+  mysql:
+    image: mysql:8.0
+    container_name: autopilot-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: autopilot
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - autopilot-internal
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p$${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache and Queue
+  redis:
+    image: redis:7-alpine
+    container_name: autopilot-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    volumes:
+      - redis_data:/data
+    networks:
+      - autopilot-internal
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Spring Boot Backend
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: autopilot-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:mysql://mysql:3306/autopilot?allowPublicKeyRetrieval=true&useSSL=false
+      DB_USERNAME: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL is required}
+      AUTOPILOT_PLATFORM_ROLE_ARN: ${AUTOPILOT_PLATFORM_ROLE_ARN:-}
+      AUTOPILOT_PLATFORM_REGION: ${AUTOPILOT_PLATFORM_REGION:-ap-south-1}
+      AWS_REGION: ${AUTOPILOT_PLATFORM_REGION:-ap-south-1}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - terraform_data:/tmp/autopilot-terraform
+      - terraform_cache:/tmp/terraform-plugin-cache
+    networks:
+      - autopilot-internal
+
+  # React Frontend and Nginx
+  frontend:
+    build:
+      context: ./Autopilot-frontend
+      dockerfile: Dockerfile.frontend
+    container_name: autopilot-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+    networks:
+      - autopilot-internal
+
+networks:
+  autopilot-internal:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  terraform_data:
+  terraform_cache:

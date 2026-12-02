@@ -21,7 +21,7 @@ public class SpringBootPlugin implements FrameworkPlugin {
                 service.setFramework("spring-boot");
                 service.setLanguage("java");
                 service.setStrategyUsed("TEMPLATE");
-                
+
                 String name = deriveServiceName(file, "spring-service");
                 service.setName(name);
                 service.setConfidence(90);

@@ -1,19 +1,32 @@
 package com.autopilot.analyzer.runtime;
 
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
 import java.util.Set;
 
-@Data
-@Builder
-@NoArgsConstructor
-@AllArgsConstructor
 public class RuntimeCapabilities {
     private Set<CapabilityType> types;
 
+    public RuntimeCapabilities() {}
+
+    public RuntimeCapabilities(Set<CapabilityType> types) {
+        this.types = types;
+    }
+
+    public Set<CapabilityType> getTypes() { return types; }
+    public void setTypes(Set<CapabilityType> types) { this.types = types; }
+
     public boolean has(CapabilityType type) {
         return types != null && types.contains(type);
+    }
+
+    public static Builder builder() { return new Builder(); }
+
+    public static class Builder {
+        private Set<CapabilityType> types;
+
+        public Builder types(Set<CapabilityType> types) { this.types = types; return this; }
+
+        public RuntimeCapabilities build() {
+            return new RuntimeCapabilities(types);
+        }
     }
 }

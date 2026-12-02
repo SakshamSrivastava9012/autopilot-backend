@@ -27,7 +27,7 @@ public class BuildExecutor {
 
     public DockerBuilder.BuildResult executeBuild(Deployment deployment, FrameworkMetadata metadata, String path, String suffix) throws Exception {
         String did = deployment.getId();
-        
+
         // Convert FrameworkMetadata to temporary ServiceConfig to reuse DockerfileGenerator
         ServiceConfig service = new ServiceConfig();
         service.setName(metadata.getName());

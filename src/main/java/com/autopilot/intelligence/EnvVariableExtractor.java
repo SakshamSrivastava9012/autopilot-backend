@@ -39,6 +39,8 @@ public class EnvVariableExtractor {
             Pattern.compile("process\\.env\\[['\"]([A-Z_][A-Z0-9_]+)['\"]\\]"),
             // os.getenv("VAR") or os.environ["VAR"] or os.environ.get("VAR")
             Pattern.compile("os\\.(?:getenv|environ\\.get|environ)\\(?['\"]([A-Z_][A-Z0-9_]+)['\"]"),
+            // python-decouple config("VAR") or config('VAR')
+            Pattern.compile("(?<!def\\s)config\\(['\"]([A-Z_][A-Z0-9_]+)['\"]"),
             // System.getenv("VAR")
             Pattern.compile("System\\.getenv\\(['\"]([A-Z_][A-Z0-9_]+)['\"]\\)"),
             // os.Getenv("VAR")

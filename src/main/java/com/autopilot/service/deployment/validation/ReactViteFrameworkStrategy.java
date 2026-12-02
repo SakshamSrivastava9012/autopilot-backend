@@ -34,7 +34,7 @@ public class ReactViteFrameworkStrategy implements FrameworkStrategy {
     public int containerPort() {
         String fw = service.getFramework() != null ? service.getFramework().toLowerCase() : "";
         String rt = service.getRuntime() != null ? service.getRuntime().toUpperCase() : "";
-        
+
         if (fw.contains("next") || fw.contains("nuxt") || fw.contains("ssr") || "SSR".equals(rt)) {
             return service.getPort() != null ? service.getPort() : 3000;
         }

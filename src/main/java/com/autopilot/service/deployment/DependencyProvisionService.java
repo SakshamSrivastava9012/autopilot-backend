@@ -49,8 +49,24 @@ public class DependencyProvisionService {
             String rdsSecurityGroupId,
             List<String> provisionedServices,
             List<String> warnings,
-            List<String> preDeployDbCommands
-    ) {}
+            List<String> preDeployDbCommands,
+            RuntimeDependencyContract dependencyContract
+    ) {
+        public ProvisionResult(
+                Map<String, String> envVars,
+                List<String> dockerEnvFlags,
+                String rdsEndpoint,
+                String redisEndpoint,
+                String secretsArn,
+                String rdsSecurityGroupId,
+                List<String> provisionedServices,
+                List<String> warnings,
+                List<String> preDeployDbCommands
+        ) {
+            this(envVars, dockerEnvFlags, rdsEndpoint, redisEndpoint, secretsArn, rdsSecurityGroupId,
+                 provisionedServices, warnings, preDeployDbCommands, null);
+        }
+    }
 
     /**
      * Full dependency provision pipeline.
@@ -83,8 +99,9 @@ public class DependencyProvisionService {
         List<String> preDeployDbCommands = new ArrayList<>();
 
         // ── STEP 1 & 2: Provision & negotiate databases & caches via V4.4 Engine ──
+        RuntimeDependencyContract dependencyContract = null;
         try {
-            RuntimeDependencyContract dependencyContract = serviceDependencyEngine.orchestrate(
+            dependencyContract = serviceDependencyEngine.orchestrate(
                     configResult.getDatabases(),
                     configResult.getCaches(),
                     configResult.getEnvMap(),
@@ -95,13 +112,16 @@ public class DependencyProvisionService {
                     ec2InstanceId,
                     progressLog
             );
-            
+
             envVars.putAll(dependencyContract.getNegotiatedEnvVars());
             preDeployDbCommands.addAll(dependencyContract.getPreDeployCommands());
-            
+
             for (DependencyDescriptor desc : dependencyContract.getDependencies()) {
                 provisioned.add(desc.getProvider() + ":" + desc.getType().toUpperCase());
                 if (desc.getConnectionUri() != null) {
+                    if ("sqlite".equalsIgnoreCase(desc.getType()) || "LOCAL_VOLUME".equalsIgnoreCase(desc.getProvider())) {
+                        continue;
+                    }
                     String cleanUri = desc.getConnectionUri();
                     if (cleanUri.startsWith("jdbc:")) {
                         cleanUri = cleanUri.substring(5);
@@ -190,7 +210,8 @@ public class DependencyProvisionService {
 
         return new ProvisionResult(
                 envVars, dockerEnvFlags, rdsEndpoint, redisEndpoint,
-                secretsArn, rdsSecurityGroupId, provisioned, warnings, preDeployDbCommands
+                secretsArn, rdsSecurityGroupId, provisioned, warnings, preDeployDbCommands,
+                dependencyContract
         );
     }
 
@@ -287,8 +308,8 @@ public class DependencyProvisionService {
                     while (mysqlMatcher.find()) {
                         String dbName = mysqlMatcher.group(4);
                         String queryParams = mysqlMatcher.group(5);
-                        String replacement = "jdbc:mysql://" + rdsEndpoint + 
-                                "/" + (dbName != null ? dbName : "autopilotdb") + 
+                        String replacement = "jdbc:mysql://" + rdsEndpoint +
+                                "/" + (dbName != null ? dbName : "autopilotdb") +
                                 (queryParams != null ? queryParams : "");
                         mysqlMatcher.appendReplacement(mysqlSb, java.util.regex.Matcher.quoteReplacement(replacement));
                     }
@@ -304,8 +325,8 @@ public class DependencyProvisionService {
                     while (pgMatcher.find()) {
                         String dbName = pgMatcher.group(4);
                         String queryParams = pgMatcher.group(5);
-                        String replacement = "jdbc:postgresql://" + rdsEndpoint + 
-                                "/" + (dbName != null ? dbName : "autopilotdb") + 
+                        String replacement = "jdbc:postgresql://" + rdsEndpoint +
+                                "/" + (dbName != null ? dbName : "autopilotdb") +
                                 (queryParams != null ? queryParams : "");
                         pgMatcher.appendReplacement(pgSb, java.util.regex.Matcher.quoteReplacement(replacement));
                     }
@@ -325,8 +346,8 @@ public class DependencyProvisionService {
                         if (envVars.containsKey("MONGODB_URI")) {
                             replacement = envVars.get("MONGODB_URI");
                         } else {
-                            replacement = "mongodb://" + rdsEndpoint + 
-                                    "/" + (dbName != null ? dbName : "autopilotdb") + 
+                            replacement = "mongodb://" + rdsEndpoint +
+                                    "/" + (dbName != null ? dbName : "autopilotdb") +
                                     (queryParams != null ? queryParams : "?authSource=admin");
                         }
                         mongoMatcher.appendReplacement(mongoSb, java.util.regex.Matcher.quoteReplacement(replacement));

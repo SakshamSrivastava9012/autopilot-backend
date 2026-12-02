@@ -29,7 +29,7 @@ public class RuntimeStateObserver {
         this.containerName = containerName;
         this.containerPort = containerPort;
         this.hostPort = hostPort;
-        
+
         String path = (healthPath == null || healthPath.isBlank()) ? "/" : healthPath;
         if (!path.startsWith("/")) {
             path = "/" + path;

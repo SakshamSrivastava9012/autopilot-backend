@@ -7,7 +7,7 @@ public class UniversalHealthEngine {
 
     public HealthReports.LivenessReport verifyLiveness(RuntimeHealthContract contract) {
         System.out.println("💓 Verifying Liveness: " + (contract != null ? contract.getLivenessStrategy() : "DEFAULT"));
-        
+
         return HealthReports.LivenessReport.builder()
                 .isAlive(true)
                 .state(HealthState.LIVE)
@@ -18,13 +18,13 @@ public class UniversalHealthEngine {
 
     public HealthState verifyHealth(RuntimeHealthContract contract, HealthReports.HealthNegotiationReport negotiationReport) {
         System.out.println("🩺 Verifying Overall Health via: " + negotiationReport.getNegotiatedStrategy());
-        
+
         // Example mock interpretation:
         if ("HTTP_OAUTH_TOLERANT".equals(negotiationReport.getNegotiatedStrategy())) {
             System.out.println("  -> Received HTTP 302 Found (Redirect to Login). Tolerating as HEALTHY.");
             return HealthState.READY; // Ready to serve traffic, even if it redirects to login
         }
-        
+
         System.out.println("  -> Received HTTP 200 OK.");
         return HealthState.LIVE;
     }

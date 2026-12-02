@@ -36,3 +36,59 @@ build/
 .env
 
 tmpautopilot-workspaces*
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+secrets/
+credentials/
+
+# Logs
+*.log
+logs/
+
+# Local development data
+scratch/
+.m2/
+tmp/
+temp/
+*.pid
+*.sock
+*.sock.lock
+
+# Databases and backups
+mysql_data/
+redis_data/
+*.sql
+*.sql.gz
+*.dump
+*.bak
+
+# Terraform generated files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
+override.tf
+override.tf.json
+
+# Frontend dependencies and builds
+node_modules/
+dist/
+.vite/
+
+# Java build artifacts
+target/
+build/
+
+# IDE
+.idea/
+.vscode/

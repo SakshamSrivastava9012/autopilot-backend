@@ -14,7 +14,7 @@ public class DockerPullAnalyzer {
 
     public ImageOptimizationReport analyzeImage(String imageName, long currentSizeBytes) {
         if (imageName == null) imageName = "app-image";
-        
+
         long recommendedSizeBytes;
         List<String> recommendations = new ArrayList<>();
 

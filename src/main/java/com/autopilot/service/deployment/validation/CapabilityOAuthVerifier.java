@@ -28,12 +28,12 @@ public class CapabilityOAuthVerifier {
             conn.setRequestMethod("GET");
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(5000);
-            
+
             // Send standard proxy/X-Forwarded headers
             conn.setRequestProperty("X-Forwarded-Host", publicIp);
             conn.setRequestProperty("X-Forwarded-Proto", "http");
             conn.setRequestProperty("X-Forwarded-Prefix", ds.getBasePath());
-            
+
             int code = conn.getResponseCode();
 
             // Check Set-Cookie headers for SameSite and Secure properties if present

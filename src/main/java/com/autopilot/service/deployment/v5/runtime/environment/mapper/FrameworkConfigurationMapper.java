@@ -84,6 +84,10 @@ public class FrameworkConfigurationMapper {
             env.put("SPRING_RABBITMQ_PORT", String.valueOf(conn.getPort()));
             env.put("SPRING_RABBITMQ_USERNAME", conn.getUsername());
             env.put("SPRING_RABBITMQ_PASSWORD", conn.getPassword());
+        } else if (depId.contains("sqlite")) {
+            String path = uri.replace("sqlite://", "");
+            env.put("SPRING_DATASOURCE_URL", "jdbc:sqlite:" + path);
+            env.put("SPRING_DATASOURCE_DRIVER_CLASS_NAME", "org.sqlite.JDBC");
         } else {
             // SQL databases: MySQL, Postgres, etc.
             String jdbcUrl = uri;
@@ -113,6 +117,8 @@ public class FrameworkConfigurationMapper {
             env.put("MONGODB_URI", mongoUri);
         } else if (depId.contains("kafka")) {
             env.put("KAFKA_BROKERS", conn.getHost() + ":" + conn.getPort());
+        } else if (depId.contains("sqlite")) {
+            env.put("DATABASE_URL", uri);
         } else {
             // SQL → DATABASE_URL
             env.put("DATABASE_URL", uri);
@@ -121,12 +127,17 @@ public class FrameworkConfigurationMapper {
 
     private void mapLaravel(RuntimeConnectionContract conn, Map<String, String> env) {
         String depId = conn.getDependencyId().toLowerCase();
+        String uri = conn.getUri() != null ? conn.getUri() : "";
+
         if (depId.contains("redis") || depId.contains("cache")) {
             env.put("REDIS_HOST", conn.getHost());
             env.put("REDIS_PORT", String.valueOf(conn.getPort()));
         } else if (depId.contains("mongo")) {
-            String uri = conn.getUri() != null ? conn.getUri() : "";
             env.put("MONGODB_URI", uri.startsWith("mongodb") ? uri : "mongodb://" + conn.getHost() + ":" + conn.getPort() + "/" + conn.getDatabase());
+        } else if (depId.contains("sqlite")) {
+            String path = uri.replace("sqlite://", "");
+            env.put("DB_CONNECTION", "sqlite");
+            env.put("DB_DATABASE", path);
         } else {
             env.put("DB_HOST", conn.getHost());
             env.put("DB_PORT", String.valueOf(conn.getPort()));
@@ -138,36 +149,49 @@ public class FrameworkConfigurationMapper {
 
     private void mapPython(RuntimeConnectionContract conn, Map<String, String> env) {
         String depId = conn.getDependencyId().toLowerCase();
+        String uri = conn.getUri() != null ? conn.getUri() : "";
+
         if (depId.contains("redis") || depId.contains("cache")) {
-            String uri = conn.getUri() != null ? conn.getUri() : "";
             env.put("REDIS_URL", uri.startsWith("redis://") ? uri : "redis://" + conn.getHost() + ":" + conn.getPort());
         } else if (depId.contains("mongo")) {
-            String uri = conn.getUri() != null ? conn.getUri() : "";
             env.put("MONGODB_URI", uri.startsWith("mongodb") ? uri : "mongodb://" + conn.getHost() + ":" + conn.getPort() + "/" + conn.getDatabase());
+        } else if (depId.contains("sqlite")) {
+            env.put("DATABASE_URL", uri);
         } else {
-            env.put("DATABASE_URL", conn.getUri());
+            env.put("DATABASE_URL", uri);
         }
     }
 
     private void mapRails(RuntimeConnectionContract conn, Map<String, String> env) {
         String depId = conn.getDependencyId().toLowerCase();
+        String uri = conn.getUri() != null ? conn.getUri() : "";
+
         if (depId.contains("redis") || depId.contains("cache")) {
-            env.put("REDIS_URL", conn.getUri());
+            env.put("REDIS_URL", uri);
         } else if (depId.contains("mongo")) {
-            env.put("MONGODB_URI", conn.getUri());
+            env.put("MONGODB_URI", uri);
+        } else if (depId.contains("sqlite")) {
+            env.put("DATABASE_URL", uri);
         } else {
-            env.put("DATABASE_URL", conn.getUri());
+            env.put("DATABASE_URL", uri);
         }
     }
 
     private void mapGeneric(RuntimeConnectionContract conn, Map<String, String> env) {
         String depId = conn.getDependencyId().toLowerCase();
+        String uri = conn.getUri() != null ? conn.getUri() : "";
+
         if (depId.contains("redis") || depId.contains("cache")) {
-            env.put("REDIS_URL", conn.getUri());
+            env.put("REDIS_URL", uri);
         } else if (depId.contains("mongo")) {
-            env.put("MONGODB_URI", conn.getUri());
+            env.put("MONGODB_URI", uri);
+        } else if (depId.contains("sqlite")) {
+            env.put("DATABASE_URL", uri);
+            String path = uri.replace("sqlite://", "");
+            env.put("SQLITE_DB_PATH", path);
+            env.put("DATABASE_FILE", path);
         } else {
-            env.put("DATABASE_URL", conn.getUri());
+            env.put("DATABASE_URL", uri);
             env.put("DB_HOST", conn.getHost());
             env.put("DB_PORT", String.valueOf(conn.getPort()));
             env.put("DB_USER", conn.getUsername());

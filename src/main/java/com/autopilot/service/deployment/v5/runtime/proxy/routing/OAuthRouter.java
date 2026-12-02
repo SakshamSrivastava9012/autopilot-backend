@@ -1,9 +1,6 @@
 package com.autopilot.service.deployment.v5.runtime.proxy.routing;
 
-import lombok.Builder;
-import lombok.Value;
 import org.springframework.stereotype.Service;
-
 import java.util.*;
 
 /**
@@ -26,10 +23,35 @@ public class OAuthRouter {
                 .build();
     }
 
-    @Value
-    @Builder
     public static class OAuthRoutingTable {
-        List<String> oauthPrefixes;
-        boolean allow302Redirects;
+        private List<String> oauthPrefixes;
+        private boolean allow302Redirects;
+
+        public OAuthRoutingTable() {}
+
+        public OAuthRoutingTable(List<String> oauthPrefixes, boolean allow302Redirects) {
+            this.oauthPrefixes = oauthPrefixes;
+            this.allow302Redirects = allow302Redirects;
+        }
+
+        public List<String> getOauthPrefixes() { return oauthPrefixes; }
+        public void setOauthPrefixes(List<String> oauthPrefixes) { this.oauthPrefixes = oauthPrefixes; }
+
+        public boolean isAllow302Redirects() { return allow302Redirects; }
+        public void setAllow302Redirects(boolean allow302Redirects) { this.allow302Redirects = allow302Redirects; }
+
+        public static Builder builder() { return new Builder(); }
+
+        public static class Builder {
+            private List<String> oauthPrefixes;
+            private boolean allow302Redirects;
+
+            public Builder oauthPrefixes(List<String> oauthPrefixes) { this.oauthPrefixes = oauthPrefixes; return this; }
+            public Builder allow302Redirects(boolean allow302Redirects) { this.allow302Redirects = allow302Redirects; return this; }
+
+            public OAuthRoutingTable build() {
+                return new OAuthRoutingTable(oauthPrefixes, allow302Redirects);
+            }
+        }
     }
 }

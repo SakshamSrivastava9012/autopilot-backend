@@ -41,6 +41,10 @@ public class EnvInjectionEngine {
                     "REDIS_URL", "REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD",
                     "SPRING_DATA_REDIS_HOST", "SPRING_DATA_REDIS_PORT", "SPRING_DATA_REDIS_PASSWORD",
                     "CACHE_URL"
+            ),
+            "sqlite", List.of(
+                    "DATABASE_URL", "DB_URL", "SQLITE_URL", "SQLITE_DB_PATH",
+                    "SPRING_DATASOURCE_URL", "DATABASE_FILE", "SQLITE_DATABASE"
             )
     );
 
@@ -52,14 +56,14 @@ public class EnvInjectionEngine {
         for (var entry : envMap.entrySet()) {
             if (entry.getValue() != null && !entry.getValue().isBlank()) {
                 String key = entry.getKey().toUpperCase();
-                
+
                 // 🛑 Force AWS SDK to use EC2 Instance Profile IMDS credentials
                 // By stripping hardcoded AWS keys from the container environment,
                 // we guarantee the secure IAM Role is used automatically.
                 if (key.contains("AWS") && (key.contains("ACCESS") || key.contains("SECRET") || key.contains("KEY"))) {
                     continue; // Skip AWS credentials
                 }
-                
+
                 flags.add("-e " + entry.getKey() + "=" + shellEscape(entry.getValue()));
             }
         }

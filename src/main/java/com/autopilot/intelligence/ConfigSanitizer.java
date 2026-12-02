@@ -46,7 +46,7 @@ public class ConfigSanitizer {
 
                 if (isAwsCred) {
                     // 💥 Completely eliminate AWS credentials from config files!
-                    // This forces SDKs to fall back to the secure IAM Instance Profile 
+                    // This forces SDKs to fall back to the secure IAM Instance Profile
                     // instead of throwing an Unresolvable Placeholder exception.
                     content = content.replaceAll("(?mi)^.*" + java.util.regex.Pattern.quote(secret.getKey()) + ".*$(\\r?\\n)?", "");
                 } else {

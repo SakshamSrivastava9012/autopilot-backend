@@ -1,0 +1,45 @@
+# Multi-stage build for Autopilot Spring Boot Backend
+FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
+WORKDIR /app
+
+# Cache Maven dependencies
+COPY pom.xml .
+RUN mvn dependency:go-offline -B
+# Copy source code and build production jar
+COPY src ./src
+RUN mvn clean package -DskipTests
+
+# Runtime stage
+FROM eclipse-temurin:21-jre-alpine
+WORKDIR /app
+
+# Install system dependencies needed for runtime (Terraform, Docker CLI, Git, curl, bash)
+RUN apk add --no-cache \
+    curl \
+    git \
+    bash \
+    openssh-client \
+    docker-cli \
+    ca-certificates \
+    unzip
+
+# Install Terraform 1.9.8
+RUN curl -fsSL -o /tmp/terraform.zip https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_linux_amd64.zip && \
+    unzip /tmp/terraform.zip -d /usr/local/bin/ && \
+    rm /tmp/terraform.zip && \
+    chmod +x /usr/local/bin/terraform
+
+# Create dedicated non-root application user
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
+# Create required directories for terraform and temp runs
+RUN mkdir -p /tmp/autopilot-terraform /tmp/terraform-plugin-cache && \
+    chown -R appuser:appgroup /tmp/autopilot-terraform /tmp/terraform-plugin-cache /app
+
+COPY --from=builder /app/target/autopilot-backend-0.0.1-SNAPSHOT.jar app.jar
+RUN chown appuser:appgroup app.jar
+
+USER appuser
+
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

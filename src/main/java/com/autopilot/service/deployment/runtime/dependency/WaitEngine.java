@@ -1,21 +1,20 @@
 package com.autopilot.service.deployment.runtime.dependency;
 
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContext;
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeContextViolationException;
+
 public class WaitEngine {
-    private final RuntimeDatabaseConfiguration config;
-    private final RuntimeContainerDescriptor descriptor;
+    private final RuntimeExecutionContext context;
 
-    public WaitEngine(RuntimeDatabaseConfiguration config) {
-        this.config = config;
-        this.descriptor = null;
-    }
-
-    public WaitEngine(RuntimeContainerDescriptor descriptor) {
-        this.config = null;
-        this.descriptor = descriptor;
+    public WaitEngine(RuntimeExecutionContext context) {
+        if (context == null) {
+            throw new RuntimeContextViolationException("RuntimeExecutionContext cannot be null");
+        }
+        context.validate();
+        this.context = context;
     }
 
     public void waitForReady() {
-        String container = (descriptor != null) ? descriptor.databaseContainerName() : (config != null ? config.containerName() : "unknown");
-        System.out.println("⏳ WaitEngine waiting for container: " + container);
+        System.out.println("⏳ WaitEngine waiting for container: " + context.getContainerName());
     }
 }

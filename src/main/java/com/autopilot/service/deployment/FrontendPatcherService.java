@@ -9,21 +9,48 @@ import java.util.List;
 @Service
 public class FrontendPatcherService {
 
-    public void patchFrontend(Path projectPath, String basePath, String backendBaseUrl) {
+    public void patchFrontend(Path projectPath, String basePath, com.autopilot.service.deployment.v7.uce.model.BackendContract contract) {
         try {
             System.out.println("Patching frontend at: " + projectPath + " with basePath: " + basePath);
+
+            if (contract == null) {
+                contract = com.autopilot.service.deployment.v7.uce.model.BackendContract.builder()
+                        .framework("generic")
+                        .apiBasePath(basePath + "-api")
+                        .healthEndpoints(List.of("/health"))
+                        .authenticationEndpoints(List.of("/api/auth/login"))
+                        .build();
+            }
+
+            // Read backend contract endpoints
+            String apiBasePath = contract.getApiBasePath();
+            List<String> authEndpoints = contract.getAuthenticationEndpoints();
+            List<String> openApiEndpoints = contract.getOpenApiEndpoints();
+            List<String> healthEndpoints = contract.getHealthEndpoints();
+
+            // Verify read invariant
+            com.autopilot.service.deployment.v7.uce.model.BackendContract.verifyContractReadInvariant(
+                    FrontendPatcherService.class.getName(),
+                    "apiBasePath", "authenticationEndpoints", "openApiEndpoints", "healthEndpoints"
+            );
+
             patchNext(projectPath, basePath);
             patchReact(projectPath, basePath);
             patchVite(projectPath, basePath);
             patchViteConfig(projectPath, basePath);
             patchReactRouter(projectPath, basePath);
             patchNginxConf(projectPath, basePath);
-            
+
             // New global patches for monorepo robustness
             patchAbsolutePaths(projectPath, basePath);
-            if (backendBaseUrl != null) {
-                patchBackendUrls(projectPath, backendBaseUrl);
-            }
+            // CRITICAL: Use the ROUTE PREFIX (basePath + "-api") for frontend URL replacement,
+            // NOT the BackendContract's apiBasePath. The apiBasePath is the backend's internal
+            // prefix (e.g. "/api"), and using it to replace "http://localhost:8000" would cause
+            // duplication: "http://localhost:8000/api/register" → "/api/api/register".
+            // The route prefix is what nginx understands and will strip correctly.
+            String frontendPatchBase = com.autopilot.service.infrastructure.CanonicalProxyPath
+                    .computeFrontendPatchBase(basePath + "-api", apiBasePath);
+            patchBackendUrls(projectPath, frontendPatchBase);
         } catch (Exception e) {
             throw new RuntimeException("Frontend patch failed: " + e.getMessage(), e);
         }
@@ -100,7 +127,7 @@ public class FrontendPatcherService {
         if (!Files.exists(pkg)) return;
 
         String content = Files.readString(pkg);
-        
+
         // Ensure trailing slash for Vite base
         String viteBase = basePath;
         if (!viteBase.endsWith("/")) {
@@ -130,7 +157,7 @@ public class FrontendPatcherService {
                 projectPath.resolve("vite.config.mjs"),
                 projectPath.resolve("vite.config.cjs")
         };
-        
+
         String viteBase = basePath;
         if (!viteBase.endsWith("/")) {
             viteBase += "/";
@@ -207,7 +234,7 @@ public class FrontendPatcherService {
                     // Inject basename into Router / BrowserRouter components
                     content = content.replaceAll("<BrowserRouter(\\s+)?(?![^>]*basename)", "<BrowserRouter basename=\"" + basePath + "\"$1");
                     content = content.replaceAll("<Router(\\s+)?(?![^>]*basename)", "<Router basename=\"" + basePath + "\"$1");
-                    
+
                     // Also support createBrowserRouter!
                     if (content.contains("createBrowserRouter")) {
                         // 1. If createBrowserRouter has a second argument containing other options but no basename
@@ -215,20 +242,20 @@ public class FrontendPatcherService {
                             "createBrowserRouter\\s*\\(\\s*([^,]+)\\s*,\\s*\\{(?!.*basename)",
                             "createBrowserRouter($1, { basename: \"" + basePath + "\", "
                         );
-                        
+
                         // 2. If createBrowserRouter has a second argument with basename, replace it
                         content = content.replaceAll(
                             "basename\\s*:\\s*['\"][^'\"]*['\"]",
                             "basename: \"" + basePath + "\""
                         );
-                        
+
                         // 3. If createBrowserRouter has only 1 argument (the routes array)
                         content = content.replaceAll(
                             "createBrowserRouter\\s*\\(\\s*([^,)]+)\\s*\\)(?!\\s*\\{)",
                             "createBrowserRouter($1, { basename: \"" + basePath + "\" })"
                         );
                     }
-                    
+
                     if (!content.equals(original)) {
                         Files.writeString(entry, content);
                         System.out.println("✅ React Router patched with basename in " + entry.getFileName());
@@ -276,35 +303,44 @@ public class FrontendPatcherService {
         Files.walk(projectPath)
                 .filter(Files::isRegularFile)
                 .filter(p -> {
-                    String n = p.getFileName().toString();
-                    return n.endsWith(".jsx") || n.endsWith(".tsx") || n.endsWith(".html") || n.endsWith(".css") || n.endsWith(".js") || n.endsWith(".ts");
+                    String n = p.getFileName().toString().toLowerCase();
+                    return n.endsWith(".jsx") || n.endsWith(".tsx") || n.endsWith(".html") || n.endsWith(".css") || n.endsWith(".js") || n.endsWith(".ts")
+                            || n.endsWith(".jinja") || n.endsWith(".jinja2") || n.endsWith(".erb") || n.endsWith(".blade.php")
+                            || n.endsWith(".twig") || n.endsWith(".ejs") || n.endsWith(".hbs") || n.endsWith(".handlebars")
+                            || n.endsWith(".pug") || n.endsWith(".jade") || n.endsWith(".gohtml") || n.endsWith(".tmpl")
+                            || n.endsWith(".ftl") || n.endsWith(".jsp") || n.endsWith(".htm");
                 })
                 .filter(p -> !p.toString().contains("node_modules"))
+                .filter(p -> !p.toString().contains(".git/"))
                 .forEach(file -> {
                     try {
                         String content = Files.readString(file);
                         String original = content;
 
-                        // Patch standard HTML attributes
-                        content = content.replaceAll("src=\"/(?![/]|src/|node_modules/|" + cleanBaseEscaped + "|[^\"']+\\.(?:js|ts|jsx|tsx|css)(?:\\?|[\"']))", "src=\"" + cleanBase + "/");
-                        content = content.replaceAll("href=\"/(?![/]|src/|node_modules/|" + cleanBaseEscaped + "|[^\"']+\\.(?:js|ts|jsx|tsx|css)(?:\\?|[\"']))", "href=\"" + cleanBase + "/");
-                        
+                        // Patch standard HTML attributes (src, href, action)
+                        content = content.replaceAll("src=\"/(?![/]|src/|node_modules/|" + cleanBaseEscaped + ")", "src=\"" + cleanBase + "/");
+                        content = content.replaceAll("src='/(?![/]|src/|node_modules/|" + cleanBaseEscaped + ")'", "src='" + cleanBase + "/'");
+                        content = content.replaceAll("href=\"/(?![/]|src/|node_modules/|" + cleanBaseEscaped + ")", "href=\"" + cleanBase + "/");
+                        content = content.replaceAll("href='/(?![/]|src/|node_modules/|" + cleanBaseEscaped + ")'", "href='" + cleanBase + "/'");
+                        content = content.replaceAll("action=\"/(?![/]|" + cleanBaseEscaped + ")", "action=\"" + cleanBase + "/");
+                        content = content.replaceAll("action='/(?![/]|" + cleanBaseEscaped + ")'", "action='" + cleanBase + "/'");
+
                         // Patch CSS url("/...")
                         content = content.replaceAll("url\\((['\"]?)/(?![/]|" + cleanBaseEscaped + ")", "url($1" + cleanBase + "/");
 
                         // Patch all discovered static asset references in code/templates
                         for (String asset : assetPaths) {
                             String escapedAsset = java.util.regex.Pattern.quote(asset);
-                            
+
                             // Replace in double quotes: "/asset" -> "/basePath/asset"
                             content = content.replaceAll("\"" + escapedAsset + "\"", "\"" + cleanBase + asset + "\"");
-                            
+
                             // Replace in single quotes: '/asset' -> '/basePath/asset'
                             content = content.replaceAll("'" + escapedAsset + "'", "'" + cleanBase + asset + "'");
-                            
+
                             // Replace in template literals: `/asset` -> `/basePath/asset`
                             content = content.replaceAll("`" + escapedAsset + "`", "`" + cleanBase + asset + "`");
-                            
+
                             // Replace in CSS url(/asset)
                             content = content.replaceAll("url\\(" + escapedAsset + "\\)", "url(" + cleanBase + asset + ")");
                             content = content.replaceAll("url\\(\"" + escapedAsset + "\"\\)", "url(\"" + cleanBase + asset + "\")");

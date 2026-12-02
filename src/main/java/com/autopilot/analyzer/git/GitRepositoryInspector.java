@@ -20,7 +20,7 @@ public class GitRepositoryInspector {
         List<String> files = new ArrayList<>();
 
         String target = (branch != null && !branch.isEmpty()) ? branch : "HEAD";
-        
+
         Process process = Runtime.getRuntime().exec(
                 new String[]{
                         "bash","-c",

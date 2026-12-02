@@ -4,6 +4,8 @@ import com.autopilot.dto.AwsCredentialsDto;
 import com.autopilot.service.deployment.validation.StrategyResolver;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContext;
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeContextViolationException;
 
 import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -18,10 +20,37 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class SSMDeployService {
 
     private final StrategyResolver strategyResolver;
+    private final com.autopilot.service.deployment.v5.runtime.preparation.UniversalRuntimePreparationLayer runtimePrepLayer;
+    private final com.autopilot.service.deployment.v5.runtime.preparation.RuntimePreparationService runtimePreparationService;
+
+    public SSMDeployService(StrategyResolver strategyResolver) {
+        this.strategyResolver = strategyResolver;
+        this.runtimePrepLayer = new com.autopilot.service.deployment.v5.runtime.preparation.UniversalRuntimePreparationLayer();
+        this.runtimePreparationService = new com.autopilot.service.deployment.v5.runtime.preparation.RuntimePreparationService(
+            java.util.List.of(
+                new com.autopilot.service.deployment.v5.runtime.preparation.FilesystemPreparationModule(),
+                new com.autopilot.service.deployment.v5.runtime.preparation.SQLitePreparationModule()
+            )
+        );
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SSMDeployService(
+            StrategyResolver strategyResolver,
+            com.autopilot.service.deployment.v5.runtime.preparation.UniversalRuntimePreparationLayer runtimePrepLayer,
+            com.autopilot.service.deployment.v5.runtime.preparation.RuntimePreparationService runtimePreparationService) {
+        this.strategyResolver = strategyResolver;
+        this.runtimePrepLayer = runtimePrepLayer != null ? runtimePrepLayer : new com.autopilot.service.deployment.v5.runtime.preparation.UniversalRuntimePreparationLayer();
+        this.runtimePreparationService = runtimePreparationService != null ? runtimePreparationService : new com.autopilot.service.deployment.v5.runtime.preparation.RuntimePreparationService(
+            java.util.List.of(
+                new com.autopilot.service.deployment.v5.runtime.preparation.FilesystemPreparationModule(),
+                new com.autopilot.service.deployment.v5.runtime.preparation.SQLitePreparationModule()
+            )
+        );
+    }
 
     // SSM command timeout in seconds — Java poller must be LONGER than this
     // so SSM always finishes or times out before Java gives up waiting.
@@ -159,6 +188,59 @@ public class SSMDeployService {
             int retryPolicy,
             com.autopilot.service.deployment.runtime.dependency.RuntimeContainerDescriptor descriptor
     ) throws Exception {
+        deployContainer(instanceId, image, hostPort, containerPort, region, creds, deploymentId, envFlags,
+                preDeployCommands, progressLog, serviceId, framework, healthPath, protocol, expectedStatusCodes,
+                startupTimeout, retryPolicy, descriptor, null);
+    }
+
+    public void deployContainer(
+            String instanceId,
+            String image,
+            int hostPort,
+            int containerPort,
+            String region,
+            AwsCredentialsDto creds,
+            String deploymentId,
+            List<String> envFlags,
+            List<String> preDeployCommands,
+            Consumer<String> progressLog,
+            String serviceId,
+            String framework,
+            String healthPath,
+            String protocol,
+            List<Integer> expectedStatusCodes,
+            int startupTimeout,
+            int retryPolicy,
+            com.autopilot.service.deployment.runtime.dependency.RuntimeContainerDescriptor descriptor,
+            String startCommand
+    ) throws Exception {
+        deployContainer(instanceId, image, hostPort, containerPort, region, creds, deploymentId, envFlags,
+                preDeployCommands, progressLog, serviceId, framework, healthPath, protocol, expectedStatusCodes,
+                startupTimeout, retryPolicy, descriptor, startCommand, null);
+    }
+
+    public void deployContainer(
+            String instanceId,
+            String image,
+            int hostPort,
+            int containerPort,
+            String region,
+            AwsCredentialsDto creds,
+            String deploymentId,
+            List<String> envFlags,
+            List<String> preDeployCommands,
+            Consumer<String> progressLog,
+            String serviceId,
+            String framework,
+            String healthPath,
+            String protocol,
+            List<Integer> expectedStatusCodes,
+            int startupTimeout,
+            int retryPolicy,
+            com.autopilot.service.deployment.runtime.dependency.RuntimeContainerDescriptor descriptor,
+            String startCommand,
+            com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContract contract
+    ) throws Exception {
 
         SsmClient ssmClient = buildSsmClient(creds, region);
 
@@ -181,23 +263,244 @@ public class SSMDeployService {
         List<String> dedupedFlags = buildDeduplicatedEnvFlags(envFlags, null);
         checkForDuplicateEnvKeys(dedupedFlags);
 
-        // Build the docker run command with env vars
-        StringBuilder dockerRunCmd = new StringBuilder();
-        dockerRunCmd.append(" docker run -d");
-        dockerRunCmd.append(" --name ").append(containerName);
-        dockerRunCmd.append(" --network autopilot");
-        dockerRunCmd.append(" --restart unless-stopped");
-        dockerRunCmd.append(" -p 127.0.0.1:").append(hostPort).append(":").append(containerPort);
-
-        // Inject environment variables
+        // SQLite Volume Mapping Injection
+        String sqlitePath = null;
         for (String flag : dedupedFlags) {
-            dockerRunCmd.append(" ").append(flag);
+            if (flag.contains("sqlite:///")) {
+                int startIdx = flag.indexOf("sqlite:///");
+                String path = flag.substring(startIdx + 10);
+                if (path.endsWith("'")) {
+                    path = path.substring(0, path.length() - 1);
+                }
+                sqlitePath = path;
+                break;
+            } else if (flag.contains("jdbc:sqlite:")) {
+                int startIdx = flag.indexOf("jdbc:sqlite:");
+                String path = flag.substring(startIdx + 12);
+                if (path.endsWith("'")) {
+                    path = path.substring(0, path.length() - 1);
+                }
+                sqlitePath = path;
+                break;
+            } else if (flag.contains("SQLITE_DB_PATH=")) {
+                int startIdx = flag.indexOf("SQLITE_DB_PATH=");
+                String path = flag.substring(startIdx + 15);
+                if (path.endsWith("'")) {
+                    path = path.substring(0, path.length() - 1);
+                }
+                sqlitePath = path;
+                break;
+            }
         }
 
-        dockerRunCmd.append(" ").append(image);
-        validateDockerRunCommand(dockerRunCmd.toString());
-        dockerRunCmd.append(" || { echo 'docker run failed. Container logs:'; docker logs ")
-                .append(containerName).append(" 2>&1 || true; exit 1; }");
+        if (sqlitePath == null) {
+            boolean hasOtherDb = false;
+            for (String flag : dedupedFlags) {
+                String flagLower = flag.toLowerCase();
+                if (flagLower.contains("postgres") || flagLower.contains("mysql") || flagLower.contains("mongo")) {
+                    hasOtherDb = true;
+                    break;
+                }
+            }
+            if (!hasOtherDb && framework != null) {
+                if (framework.equalsIgnoreCase("django")) {
+                    sqlitePath = "db.sqlite3";
+                } else if (framework.equalsIgnoreCase("rails")) {
+                    sqlitePath = "db/development.sqlite3";
+                }
+            }
+        }
+
+        String volumeName = "deployrix-db-" + deploymentId;
+        String mountDir = "/app/data";
+        if (sqlitePath != null) {
+            sqlitePath = sqlitePath.trim().replace("'", "").replace("\"", "");
+            if (sqlitePath.contains("/")) {
+                int lastSlash = sqlitePath.lastIndexOf('/');
+                mountDir = sqlitePath.substring(0, lastSlash);
+            }
+            if (mountDir.equals("/app") || mountDir.equals("/app/") || mountDir.equals("/")) {
+                mountDir = "/app/data";
+            }
+        }
+
+        // Stage 6 Audit: SSMDeployService BEFORE
+        if (contract != null) {
+            com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+                "SSMDeployService",
+                "BEFORE",
+                contract.getStartupCommand() != null ? String.join(" ", contract.getStartupCommand()) : null,
+                contract.getResolvedEntrypoint() != null ? String.join(" ", contract.getResolvedEntrypoint()) : null,
+                contract.getResolvedCmd() != null ? String.join(" ", contract.getResolvedCmd()) : null,
+                contract.getResolvedExecutable(),
+                contract.getWorkingDirectory(),
+                contract.getFramework(),
+                contract.getPreStartupCommands(),
+                contract.getMigrationCommands(),
+                contract.getPostStartupCommands()
+            );
+            contract.checkMutation("SSMDeployService");
+        }
+
+        // Build the docker run command with env vars
+        String volumeMapping = (sqlitePath != null) ? ("-v " + volumeName + ":" + mountDir) : null;
+        String builtRunCmd;
+
+        String resolvedExecutable = resolveExecutable(framework);
+        String startupCommand = startCommand;
+        String migrationCommand = null;
+        String collectStaticCommand = null;
+        String cacheWarmupCommand = null;
+
+        if (contract != null) {
+            startupCommand = contract.getStartupCommand() != null ? String.join(" ", contract.getStartupCommand()) : null;
+            migrationCommand = contract.getMigrationCommand();
+            collectStaticCommand = contract.getCollectStaticCommand();
+            cacheWarmupCommand = contract.getCacheWarmupCommand();
+        } else if (startCommand != null && startCommand.contains("&&")) {
+            String[] parts = startCommand.split("&&");
+            java.util.List<String> cleaned = new java.util.ArrayList<>();
+            for (String p : parts) {
+                cleaned.add(p.trim());
+            }
+            startupCommand = cleaned.get(cleaned.size() - 1);
+            for (int i = 0; i < cleaned.size() - 1; i++) {
+                String cmd = cleaned.get(i);
+                if (cmd.contains("migrate")) {
+                    migrationCommand = cmd;
+                } else if (cmd.contains("collectstatic")) {
+                    collectStaticCommand = cmd;
+                } else if (cmd.contains("cache") || cmd.contains("warmup")) {
+                    cacheWarmupCommand = cmd;
+                }
+            }
+        } else {
+            String fwLower = framework != null ? framework.toLowerCase() : "";
+            if (fwLower.contains("django")) {
+                migrationCommand = resolvedExecutable + " manage.py migrate --noinput";
+                java.nio.file.Path projPath = contract != null && contract.getWorkingDirectory() != null ? java.nio.file.Paths.get(contract.getWorkingDirectory()) : null;
+                Map<String, String> currentEnvMap = extractEnvMap(envFlags);
+                boolean supportsStatic = com.autopilot.service.deployment.v5.runtime.python.DjangoStaticCollectionDetector.supportsStaticCollection(
+                        projPath, currentEnvMap);
+                if (supportsStatic) {
+                    collectStaticCommand = resolvedExecutable + " manage.py collectstatic --noinput";
+                } else {
+                    progressLog.accept("STATIC_ROOT not configured. Skipping collectstatic.");
+                    collectStaticCommand = null;
+                }
+            } else if (fwLower.contains("laravel")) {
+                migrationCommand = "php artisan migrate --force";
+            } else if (fwLower.contains("rails")) {
+                migrationCommand = "bundle exec rails db:migrate";
+            }
+        }
+
+        if (contract != null) {
+            builtRunCmd = com.autopilot.service.deployment.v5.runtime.contract.DockerRunCommandBuilder.buildRunCommand(
+                contract, image, containerName, dedupedFlags, hostPort, containerPort, volumeMapping, "DockerRunCommandBuilder"
+            );
+        } else {
+            if (startupCommand != null && !startupCommand.trim().isEmpty()) {
+                String cmdLower = startupCommand.toLowerCase();
+                java.util.List<String> legacyKeywords = java.util.List.of(
+                    "npx serve", "serve -s", "node", "python", "gunicorn", "uvicorn", "java", "dotnet", "php", "rails"
+                );
+                for (String kw : legacyKeywords) {
+                    if (cmdLower.contains(kw)) {
+                        throw new IllegalStateException("Assertion Failed: Post-build run command contains legacy/framework runtime command override: " + startupCommand);
+                    }
+                }
+            }
+            StringBuilder legacyRun = new StringBuilder("docker run -d --name " + containerName + " --network autopilot --restart unless-stopped -p 127.0.0.1:" + hostPort + ":" + containerPort);
+            if (volumeMapping != null) legacyRun.append(" ").append(volumeMapping);
+            for (String flag : dedupedFlags) legacyRun.append(" ").append(flag);
+            legacyRun.append(" ").append(image);
+            if (startupCommand != null && !startupCommand.trim().isEmpty()) {
+                legacyRun.append(" ").append(startupCommand.trim());
+            }
+            builtRunCmd = legacyRun.toString();
+        }
+
+        // Docker Command Verification (immediately before docker run)
+        String imageCmdLower = "";
+        if (contract != null) {
+            if (contract.getResolvedCmd() != null) {
+                imageCmdLower += String.join(" ", contract.getResolvedCmd()).toLowerCase();
+            }
+            if (contract.getResolvedEntrypoint() != null) {
+                imageCmdLower += String.join(" ", contract.getResolvedEntrypoint()).toLowerCase();
+            }
+        }
+        if (imageCmdLower.contains("migrate") || imageCmdLower.contains("collectstatic") || imageCmdLower.contains("flyway")
+                || imageCmdLower.contains("prisma") || imageCmdLower.contains("artisan migrate") || imageCmdLower.contains("db:migrate")
+                || imageCmdLower.contains("liquibase") || imageCmdLower.contains("seed")) {
+            throw new IllegalStateException("Assertion Failed: Docker Image CMD/Entrypoint contains lifecycle commands! Aborting deployment.");
+        }
+
+        String workingDir = (contract != null && contract.getWorkingDirectory() != null && !contract.getWorkingDirectory().isBlank())
+                ? contract.getWorkingDirectory()
+                : "/app";
+
+        RuntimeExecutionContext runtimeContext = new RuntimeExecutionContext(
+                containerName + "-id",
+                containerName,
+                framework,
+                protocol,
+                resolvedExecutable,
+                workingDir, // workingDirectory
+                workingDir, // applicationRoot
+                migrationCommand,
+                collectStaticCommand,
+                cacheWarmupCommand,
+                startupCommand,
+                healthPath != null && !healthPath.trim().isEmpty() ? healthPath : "/"
+        );
+
+        runtimeContext.validate();
+
+        com.autopilot.service.deployment.v5.runtime.startup.FrameworkIdentityValidator.verifyFrameworkIdentity(
+            framework, framework, framework, framework, framework
+        );
+
+        if (runtimeContext.getStartupCommand() != null && !runtimeContext.getStartupCommand().trim().isEmpty()) {
+            java.util.Map<String, String> tempEnv = new java.util.HashMap<>();
+            for (String f : dedupedFlags) {
+                if (f != null && f.startsWith("-e ")) {
+                    String pair = f.substring(3).trim();
+                    if (pair.startsWith("'") && pair.endsWith("'")) pair = pair.substring(1, pair.length() - 1);
+                    else if (pair.startsWith("\"") && pair.endsWith("\"")) pair = pair.substring(1, pair.length() - 1);
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        tempEnv.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+                    }
+                }
+            }
+            com.autopilot.service.deployment.v5.runtime.startup.ProcessLaunchSpec.fromCommandString(
+                runtimeContext.getStartupCommand(), tempEnv, null, false
+            );
+        }
+
+        // Stage 8 Audit: docker run BEFORE
+        if (contract != null) {
+            com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+                "docker run",
+                "BEFORE",
+                contract.getStartupCommand() != null ? String.join(" ", contract.getStartupCommand()) : null,
+                contract.getResolvedEntrypoint() != null ? String.join(" ", contract.getResolvedEntrypoint()) : null,
+                contract.getResolvedCmd() != null ? String.join(" ", contract.getResolvedCmd()) : null,
+                contract.getResolvedExecutable(),
+                contract.getWorkingDirectory(),
+                contract.getFramework(),
+                contract.getPreStartupCommands(),
+                contract.getMigrationCommands(),
+                contract.getPostStartupCommands()
+            );
+            contract.checkMutation("docker run");
+        }
+
+        validateDockerRunCommand(builtRunCmd);
+
+        String finalRunCmdStr = builtRunCmd + " || { echo 'docker run failed. Container logs:'; docker logs " + containerName + " 2>&1 || true; exit 1; }";
 
         // Startup verification loop
         String verifierScript = buildStartupVerifierScript(
@@ -211,7 +514,7 @@ public class SSMDeployService {
                 expectedStatusCodes,
                 startupTimeout,
                 retryPolicy,
-                dockerRunCmd.toString()
+                builtRunCmd
         );
 
         // Build Step-Aware Execution List
@@ -337,7 +640,7 @@ public class SSMDeployService {
                 waitStep.containerName = extContainerName;
                 waitStep.containerPort = cp;
                 waitStep.hostPort = hp;
-                
+
                 if ("DB_PING".equalsIgnoreCase(depProtocol)) {
                     if (sNameLower.contains("mysql") || sNameLower.contains("mariadb")) {
                         waitStep.healthPath = "docker exec " + extContainerName + " sh -c 'mysqladmin ping -uroot -p$MYSQL_ROOT_PASSWORD 2>/dev/null'";
@@ -351,7 +654,7 @@ public class SSMDeployService {
                 } else {
                     waitStep.healthPath = "/";
                 }
-                
+
                 waitStep.protocol = depProtocol;
                 waitStep.expectedStatusCodes = List.of(200, 204, 301, 302, 404);
                 waitStep.framework = sName;
@@ -428,14 +731,115 @@ public class SSMDeployService {
                 steps.add(new DeploymentStep("verify database schema", verificationCmds, 60));
             }
         }
+        // UNIVERSAL RUNTIME PREPARATION LAYER
+        List<String> prepCmds = runtimePrepLayer.prepareRuntime(
+                image,
+                containerName,
+                volumeMapping != null ? volumeName : null,
+                volumeMapping != null ? mountDir : null,
+                sqlitePath != null ? "sqlite" : null,
+                sqlitePath,
+                dedupedFlags,
+                framework,
+                healthPath,
+                protocol
+        );
+        steps.add(new DeploymentStep("universal runtime preparation", prepCmds, 180));
 
         // STEP: Start primary service
-        List<String> primaryStartCmds = List.of(
-                "docker rm -f " + containerName + " 2>/dev/null || true",
-                "docker image prune -f 2>/dev/null || true",
-                dockerRunCmd.toString()
-        );
+        List<String> primaryStartCmds = new java.util.ArrayList<>();
+        if (sqlitePath != null) {
+            primaryStartCmds.add("docker volume create --driver local " + volumeName + " 2>/dev/null || true");
+        }
+        primaryStartCmds.add("docker rm -f " + containerName + " 2>/dev/null || true");
+        primaryStartCmds.add("docker image prune -f 2>/dev/null || true");
+        primaryStartCmds.add(finalRunCmdStr);
         steps.add(new DeploymentStep("start " + serviceId, primaryStartCmds, 120));
+
+        // SQLite database preparation and directory permissions repair
+        if (sqlitePath != null) {
+            String scriptContent = runtimePreparationService.generatePrepareScript(contract, sqlitePath);
+            String hostScriptPath = "/tmp/prepare-runtime-" + deploymentId + ".sh";
+            String containerScriptPath = "/tmp/prepare-runtime.sh";
+
+            List<String> commands = new java.util.ArrayList<>();
+            String encoded = Base64.getEncoder().encodeToString(scriptContent.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            commands.add("echo " + encoded + " | base64 -d > " + hostScriptPath);
+            commands.add("chmod +x " + hostScriptPath);
+            commands.add("docker cp " + hostScriptPath + " " + containerName + ":" + containerScriptPath);
+            commands.add("docker exec -u 0 " + containerName + " sh " + containerScriptPath);
+            commands.add("docker exec -u 0 " + containerName + " rm -f " + containerScriptPath);
+            commands.add("rm -f " + hostScriptPath);
+
+            steps.add(new DeploymentStep("prepare SQLite database and permissions", commands, 120));
+        }
+
+        // PRE-START COMMANDS
+        if (contract != null && contract.getPreStartCommands() != null && !contract.getPreStartCommands().isEmpty()) {
+            int stepIdx = 1;
+            for (List<String> cmdTokens : contract.getPreStartCommands()) {
+                if (cmdTokens == null || cmdTokens.isEmpty()) continue;
+                String stepName = "pre-start phase " + stepIdx;
+                boolean isCollectStatic = false;
+                if (cmdTokens.contains("migrate")) {
+                    stepName = "run migration";
+                } else if (cmdTokens.contains("collectstatic")) {
+                    stepName = "collect static assets";
+                    isCollectStatic = true;
+                    java.nio.file.Path projPath = contract != null && contract.getWorkingDirectory() != null ? java.nio.file.Paths.get(contract.getWorkingDirectory()) : null;
+                    Map<String, String> currentEnvMap = extractEnvMap(envFlags);
+                    boolean supportsStatic = com.autopilot.service.deployment.v5.runtime.python.DjangoStaticCollectionDetector.supportsStaticCollection(
+                            projPath, currentEnvMap);
+                    if (!supportsStatic) {
+                        progressLog.accept("STATIC_ROOT not configured. Skipping collectstatic.");
+                        continue;
+                    }
+                }
+                String appRoot = runtimeContext.getApplicationRoot();
+                String container = runtimeContext.getContainerName();
+                String execCmd;
+                if (isCollectStatic) {
+                    // Make collectstatic non-fatal to support repositories without STATIC_ROOT configured
+                    String joinedCmd = String.join(" ", cmdTokens);
+                    execCmd = "docker exec -w " + quote(appRoot) + " " + quote(container) + " sh -c " + quote(joinedCmd + " || true");
+                } else {
+                    execCmd = buildDockerExecCommand(appRoot, container, cmdTokens);
+                }
+                steps.add(new DeploymentStep(stepName, List.of(execCmd), 180));
+                stepIdx++;
+            }
+        } else {
+            // Legacy/fallback pre-start commands (migrations and collectstatic)
+            if (runtimeContext.getMigrationCommand() != null && !runtimeContext.getMigrationCommand().equalsIgnoreCase("none")) {
+                List<String> migrationCmds = new java.util.ArrayList<>();
+                String appRoot = runtimeContext.getApplicationRoot();
+                String container = runtimeContext.getContainerName();
+                String command = runtimeContext.getMigrationCommand();
+
+                String wrapped = "docker exec -w " + appRoot + " " + container + " sh -c 'if [ \"$(pwd)\" != \"" + appRoot + "\" ]; then echo \"WORKING_DIR_MISMATCH\"; exit 127; fi; " + command + "'";
+                migrationCmds.add(wrapped);
+                steps.add(new DeploymentStep("run migration", migrationCmds, 180));
+            }
+
+            if (runtimeContext.getCollectStaticCommand() != null && !runtimeContext.getCollectStaticCommand().equalsIgnoreCase("none")) {
+                java.nio.file.Path projPath = contract != null && contract.getWorkingDirectory() != null ? java.nio.file.Paths.get(contract.getWorkingDirectory()) : null;
+                Map<String, String> currentEnvMap = extractEnvMap(envFlags);
+                boolean supportsStatic = com.autopilot.service.deployment.v5.runtime.python.DjangoStaticCollectionDetector.supportsStaticCollection(
+                        projPath, currentEnvMap);
+                if (!supportsStatic) {
+                    progressLog.accept("STATIC_ROOT not configured. Skipping collectstatic.");
+                } else {
+                    List<String> collectStaticCmds = new java.util.ArrayList<>();
+                    String appRoot = runtimeContext.getApplicationRoot();
+                    String container = runtimeContext.getContainerName();
+                    String csCommand = runtimeContext.getCollectStaticCommand();
+
+                    String wrapped = "docker exec -w " + appRoot + " " + container + " sh -c 'if [ \"$(pwd)\" != \"" + appRoot + "\" ]; then echo \"WORKING_DIR_MISMATCH\"; exit 127; fi; " + csCommand + " || true'";
+                    collectStaticCmds.add(wrapped);
+                    steps.add(new DeploymentStep("collect static assets", collectStaticCmds, 180));
+                }
+            }
+        }
 
         // STEP: Wait primary service
         DeploymentStep primaryWaitStep = new DeploymentStep("wait " + serviceId, List.of(verifierScript), startupTimeout + 30);
@@ -450,12 +854,85 @@ public class SSMDeployService {
         primaryWaitStep.startupTimeout = startupTimeout;
         steps.add(primaryWaitStep);
 
+        // POST-START COMMANDS
+        if (contract != null && contract.getPostStartCommands() != null && !contract.getPostStartCommands().isEmpty()) {
+            int stepIdx = 1;
+            for (List<String> cmdTokens : contract.getPostStartCommands()) {
+                if (cmdTokens == null || cmdTokens.isEmpty()) continue;
+                String stepName = "post-start phase " + stepIdx;
+                if (cmdTokens.contains("warmup") || cmdTokens.contains("warmup_cache")) {
+                    stepName = "cache warmup";
+                }
+                String appRoot = runtimeContext.getApplicationRoot();
+                String container = runtimeContext.getContainerName();
+                String execCmd = buildDockerExecCommand(appRoot, container, cmdTokens);
+                steps.add(new DeploymentStep(stepName, List.of(execCmd), 180));
+                stepIdx++;
+            }
+        } else {
+            // Legacy/fallback post-start commands (cache warmup)
+            if (runtimeContext.getCacheWarmupCommand() != null && !runtimeContext.getCacheWarmupCommand().equalsIgnoreCase("none")) {
+                List<String> cacheWarmupCmds = new java.util.ArrayList<>();
+                String appRoot = runtimeContext.getApplicationRoot();
+                String container = runtimeContext.getContainerName();
+                String cwCommand = runtimeContext.getCacheWarmupCommand();
+
+                String wrapped = "docker exec -w " + appRoot + " " + container + " sh -c 'if [ \"$(pwd)\" != \"" + appRoot + "\" ]; then echo \"WORKING_DIR_MISMATCH\"; exit 127; fi; " + cwCommand + "'";
+                cacheWarmupCmds.add(wrapped);
+                steps.add(new DeploymentStep("cache warmup", cacheWarmupCmds, 180));
+            }
+        }
+
         // Execute Steps Sequentially
         java.util.Map<String, Long> stepDurations = new java.util.LinkedHashMap<>();
         progressLog.accept("📦 Starting step-aware deployment execution (total " + steps.size() + " steps)");
 
         for (DeploymentStep step : steps) {
             executeStepWithMonitoring(ssmClient, instanceId, step, progressLog, stepDurations, containerName, descriptor);
+            if (step.name.equals("start " + serviceId)) {
+                try {
+                    verifyPidOneRuntimeServer(instanceId, creds, region, containerName, resolvedExecutable);
+                } catch (Exception e) {
+                    progressLog.accept("❌ PID 1 verification failed: " + e.getMessage());
+                    throw e;
+                }
+            }
+        }
+
+        // Stage 8 Audit: docker run AFTER
+        if (contract != null) {
+            com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+                "docker run",
+                "AFTER",
+                contract.getStartupCommand() != null ? String.join(" ", contract.getStartupCommand()) : null,
+                contract.getResolvedEntrypoint() != null ? String.join(" ", contract.getResolvedEntrypoint()) : null,
+                contract.getResolvedCmd() != null ? String.join(" ", contract.getResolvedCmd()) : null,
+                contract.getResolvedExecutable(),
+                contract.getWorkingDirectory(),
+                contract.getFramework(),
+                contract.getPreStartupCommands(),
+                contract.getMigrationCommands(),
+                contract.getPostStartupCommands()
+            );
+            contract.checkMutation("docker run");
+        }
+
+        // Stage 6 Audit: SSMDeployService AFTER
+        if (contract != null) {
+            com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+                "SSMDeployService",
+                "AFTER",
+                contract.getStartupCommand() != null ? String.join(" ", contract.getStartupCommand()) : null,
+                contract.getResolvedEntrypoint() != null ? String.join(" ", contract.getResolvedEntrypoint()) : null,
+                contract.getResolvedCmd() != null ? String.join(" ", contract.getResolvedCmd()) : null,
+                contract.getResolvedExecutable(),
+                contract.getWorkingDirectory(),
+                contract.getFramework(),
+                contract.getPreStartupCommands(),
+                contract.getMigrationCommands(),
+                contract.getPostStartupCommands()
+            );
+            contract.checkMutation("SSMDeployService");
         }
 
         // Print DeploymentExecutionTimeline
@@ -464,6 +941,23 @@ public class SSMDeployService {
             progressLog.accept("⏱️ " + entry.getKey() + ": " + entry.getValue() + "s");
         }
         progressLog.accept("--------------------------------------\n");
+    }
+
+    private void verifyPidOneRuntimeServer(String instanceId, AwsCredentialsDto creds, String region, String containerName, String resolvedExecutable) throws Exception {
+        String verifyCmd = "docker exec " + containerName + " cat /proc/1/cmdline";
+        String cmdline = runCommandAndGetOutput(instanceId, verifyCmd, region, creds);
+        if (cmdline == null || cmdline.isBlank() || cmdline.startsWith("ERROR:")) {
+            verifyCmd = "docker top " + containerName;
+            cmdline = runCommandAndGetOutput(instanceId, verifyCmd, region, creds);
+        }
+
+        System.out.println("   Container PID 1 output: " + cmdline);
+        String lowerCmd = cmdline.toLowerCase();
+        if (lowerCmd.contains("migrate") || lowerCmd.contains("collectstatic") || lowerCmd.contains("flyway")
+                || lowerCmd.contains("prisma") || lowerCmd.contains("artisan") || lowerCmd.contains("db:migrate")
+                || lowerCmd.contains("liquibase") || lowerCmd.contains("seed")) {
+            throw new IllegalStateException("Assertion Failed: Container PID 1 is a migration/lifecycle command! Cmdline: " + cmdline);
+        }
     }
 
     private static String extractImageName(String cmd) {
@@ -619,9 +1113,9 @@ public class SSMDeployService {
                 long duration = (System.currentTimeMillis() - startTime) / 1000;
                 String report = generateFailureReport(step.name, step.commands.get(step.commands.size() - 1), status.name(), stdout, stderr, duration);
                 progressLog.accept(report);
-                
+
                 collectFailureDiagnostics(ssmClient, instanceId, step.containerName, appContainerName, progressLog, descriptor);
-                
+
                 throw new RuntimeException("SSM Step '" + step.name + "' failed with status: " + status + "\n" + report);
             }
 
@@ -688,15 +1182,15 @@ public class SSMDeployService {
         com.autopilot.analyzer.model.DeploymentManifest manifest = new com.autopilot.analyzer.model.DeploymentManifest();
         manifest.setHealthCheckPath(healthPath);
         dummy.setDeploymentManifest(manifest);
-        
+
         com.autopilot.service.deployment.validation.FrameworkStrategy strategy = strategyResolver.resolve(dummy);
-        
+
         List<String> logReadinessMarkers = strategy.logReadinessMarkers();
         List<String> logCrashMarkers = strategy.logCrashMarkers();
         List<String> healthEndpoints = strategy.healthEndpoints();
         List<String> criticalEnvVars = strategy.criticalEnvVars();
         int negotiatedTimeout = strategy.startupTimeout();
-        
+
         boolean isJvm = framework != null && (
                 framework.toLowerCase().contains("spring") ||
                 framework.toLowerCase().contains("quarkus") ||
@@ -719,7 +1213,7 @@ public class SSMDeployService {
         if (!formattedHealthPath.startsWith("/")) {
             formattedHealthPath = "/" + formattedHealthPath;
         }
-        
+
         String readinessMarkersStr = logReadinessMarkers.stream()
                 .map(s -> s.replace(";", "\\;"))
                 .collect(Collectors.joining(";"));
@@ -810,13 +1304,13 @@ public class SSMDeployService {
                 "echo 'Startup Timeout: " + negotiatedTimeout + " seconds'; " +
                 "echo 'Docker Run Command: " + escapedDockerRunCmd + "'; " +
                 "echo '=================================================='; " +
-                
+
                 // Define the list variables in shell (Fix 3, 4, 5, 8)
                 "CRITICAL_ENVS=\"" + criticalEnvsStr + "\"; " +
                 "CRASH_MARKERS=\"" + crashMarkersStr + "\"; " +
                 "READINESS_MARKERS=\"" + readinessMarkersStr + "\"; " +
                 "HEALTH_ENDPOINTS=\"" + healthEndpointsStr + "\"; " +
-                
+
                 // Helper function for crash diagnostics (Fix 4, 9)
                 "diagnose_and_exit() { " +
                 "  echo '❌ STARTUP INTEGRITY VERIFICATION FAILED'; " +
@@ -844,14 +1338,14 @@ public class SSMDeployService {
                 "  echo '=================================================='; " +
                 "  exit 1; " +
                 "}; " +
-                
+
                 // STATE 1: Container Created
                 "echo 'DEBUG: State 1 - Verifying Container Creation...'; " +
                 "if ! docker inspect \"" + containerName + "\" >/dev/null 2>&1; then " +
                 "  echo '❌ ERROR: Container does not exist.'; " +
                 "  exit 1; " +
                 "fi; " +
-                
+
                 // STATE 2: Container Running
                 "echo 'DEBUG: State 2 - Waiting for Container to start...'; " +
                 "for i in $(seq 1 15); do " +
@@ -866,7 +1360,7 @@ public class SSMDeployService {
                 "  fi; " +
                 "  sleep 1; " +
                 "done; " +
-                
+
                 // STATE 3: PID Running
                 "echo 'DEBUG: State 3 - Waiting for PID...'; " +
                 "for i in $(seq 1 10); do " +
@@ -877,7 +1371,7 @@ public class SSMDeployService {
                 "  fi; " +
                 "  sleep 1; " +
                 "done; " +
-                
+
                 // STATE 4: Environment Verification (Fix 8)
                 "echo 'DEBUG: State 4 - Verifying Environment Variables...'; " +
                 "container_env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' \"" + containerName + "\" 2>/dev/null); " +
@@ -893,9 +1387,9 @@ public class SSMDeployService {
                 "  fi; " +
                 "done; " +
                 "unset IFS; " +
-                
+
                 state5Script +
-                
+
                 // STATE 6: Listening Socket (Fix 2)
                 "echo 'DEBUG: State 6 - Verifying Listening Socket...'; " +
                 "port_hex=$(printf '%04X' " + containerPort + "); " +
@@ -918,7 +1412,7 @@ public class SSMDeployService {
                 "if [ \"$port_bound\" = 'false' ]; then " +
                 "  echo '⚠️ WARNING: Could not verify port binding. Proceeding to health probe fallback...'; " +
                 "fi; " +
-                
+
                 // STATE 7: Heuristic Health Checks & HTTP Probing (Fix 5, 10)
                 "echo 'DEBUG: State 7 - Executing Heuristic Health Checks...'; " +
                 "http_success='false'; " +
@@ -979,7 +1473,7 @@ public class SSMDeployService {
                 "if [ \"$http_success\" != 'true' ]; then " +
                 "  diagnose_and_exit; " +
                 "fi; " +
-                
+
                 // STATE 8: Cool-off check (Fix 10)
                 "echo 'DEBUG: State 8 - Cool-off Period: Verifying application remains stable...'; " +
                 "sleep 10; " +
@@ -1296,7 +1790,7 @@ public class SSMDeployService {
 
     public static java.util.List<String> buildDeduplicatedEnvFlags(java.util.List<String> rawFlags, java.util.Map<String, String> extraVars, String framework) {
         java.util.Map<String, String> merged = new java.util.LinkedHashMap<>();
-        
+
         if (rawFlags != null) {
             for (String flag : rawFlags) {
                 String trimmed = flag.trim();
@@ -1314,20 +1808,20 @@ public class SSMDeployService {
                 merged.put(key, val);
             }
         }
-        
+
         if (extraVars != null) {
             for (var entry : extraVars.entrySet()) {
                 String key = entry.getKey();
-                boolean isDbKey = key.startsWith("SPRING_DATASOURCE_") || 
-                                  key.startsWith("MYSQL_") || 
-                                  key.startsWith("POSTGRES_") || 
-                                  key.startsWith("MONGO_") || 
-                                  key.equals("DATABASE_URL") || 
-                                  key.equals("MONGODB_URI") || 
-                                  key.equals("DB_HOST") || 
-                                  key.equals("DB_PORT") || 
-                                  key.equals("DB_NAME") || 
-                                  key.equals("DB_USER") || 
+                boolean isDbKey = key.startsWith("SPRING_DATASOURCE_") ||
+                                  key.startsWith("MYSQL_") ||
+                                  key.startsWith("POSTGRES_") ||
+                                  key.startsWith("MONGO_") ||
+                                  key.equals("DATABASE_URL") ||
+                                  key.equals("MONGODB_URI") ||
+                                  key.equals("DB_HOST") ||
+                                  key.equals("DB_PORT") ||
+                                  key.equals("DB_NAME") ||
+                                  key.equals("DB_USER") ||
                                   key.equals("DB_PASSWORD");
                 if (isDbKey && merged.containsKey(key)) {
                     continue;
@@ -1339,45 +1833,48 @@ public class SSMDeployService {
         // Resolve database and cache environment variable conflicts by framework style
         if (framework != null) {
             String fw = framework.toLowerCase();
-            boolean isFrontend = fw.contains("react") || fw.contains("vite") || fw.contains("angular") || 
-                                 fw.contains("vue") || fw.contains("svelte") || fw.contains("static") || 
+            boolean isFrontend = fw.contains("react") || fw.contains("vite") || fw.contains("angular") ||
+                                 fw.contains("vue") || fw.contains("svelte") || fw.contains("static") ||
                                  fw.contains("html") || fw.contains("nginx");
             if (isFrontend) {
                 // Rule: Frontend must NEVER receive database/cache variables (ADR-010 / Bug 3 & 4)
-                merged.keySet().removeIf(key -> 
-                    key.equalsIgnoreCase("SPRING_DATASOURCE_URL") || key.equalsIgnoreCase("SPRING_DATASOURCE_USERNAME") || 
-                    key.equalsIgnoreCase("SPRING_DATASOURCE_PASSWORD") || key.equalsIgnoreCase("SPRING_DATA_MONGODB_URI") || 
-                    key.equalsIgnoreCase("SPRING_DATA_REDIS_HOST") || key.equalsIgnoreCase("SPRING_DATA_REDIS_PORT") || 
+                merged.keySet().removeIf(key ->
+                    key.equalsIgnoreCase("SPRING_DATASOURCE_URL") || key.equalsIgnoreCase("SPRING_DATASOURCE_USERNAME") ||
+                    key.equalsIgnoreCase("SPRING_DATASOURCE_PASSWORD") || key.equalsIgnoreCase("SPRING_DATA_MONGODB_URI") ||
+                    key.equalsIgnoreCase("SPRING_DATA_REDIS_HOST") || key.equalsIgnoreCase("SPRING_DATA_REDIS_PORT") ||
                     key.equalsIgnoreCase("SPRING_REDIS_HOST") || key.equalsIgnoreCase("SPRING_DATA_REDIS_PORT") ||
-                    key.equalsIgnoreCase("DATABASE_URL") || key.equalsIgnoreCase("DB_HOST") || key.equalsIgnoreCase("DB_PORT") || 
-                    key.equalsIgnoreCase("DB_NAME") || key.equalsIgnoreCase("DB_USER") || key.equalsIgnoreCase("DB_PASSWORD") || 
-                    key.equalsIgnoreCase("MONGO_URL") || key.equalsIgnoreCase("MONGODB_URI") || key.equalsIgnoreCase("REDIS_URL") || 
+                    key.equalsIgnoreCase("DATABASE_URL") || key.equalsIgnoreCase("DB_HOST") || key.equalsIgnoreCase("DB_PORT") ||
+                    key.equalsIgnoreCase("DB_NAME") || key.equalsIgnoreCase("DB_USER") || key.equalsIgnoreCase("DB_PASSWORD") ||
+                    key.equalsIgnoreCase("MONGO_URL") || key.equalsIgnoreCase("MONGODB_URI") || key.equalsIgnoreCase("REDIS_URL") ||
                     key.equalsIgnoreCase("REDIS_HOST") || key.equalsIgnoreCase("REDIS_PORT") || key.equalsIgnoreCase("CACHE_URL") ||
                     key.equalsIgnoreCase("DB_CONNECTION") || key.equalsIgnoreCase("DB_DATABASE") || key.equalsIgnoreCase("DB_USERNAME")
                 );
             } else {
                 boolean isSpring = fw.contains("spring") || fw.contains("quarkus") || fw.contains("java") || fw.contains("kotlin");
                 if (isSpring) {
-                    merged.keySet().removeIf(key -> 
-                        key.equalsIgnoreCase("DATABASE_URL") || key.equalsIgnoreCase("DB_HOST") || key.equalsIgnoreCase("DB_PORT") || 
-                        key.equalsIgnoreCase("DB_NAME") || key.equalsIgnoreCase("DB_USER") || key.equalsIgnoreCase("DB_PASSWORD") || 
-                        key.equalsIgnoreCase("MONGO_URL") || key.equalsIgnoreCase("MONGODB_URI") || key.equalsIgnoreCase("REDIS_URL") || 
+                    merged.keySet().removeIf(key ->
+                        key.equalsIgnoreCase("DATABASE_URL") || key.equalsIgnoreCase("DB_HOST") || key.equalsIgnoreCase("DB_PORT") ||
+                        key.equalsIgnoreCase("DB_NAME") || key.equalsIgnoreCase("DB_USER") || key.equalsIgnoreCase("DB_PASSWORD") ||
+                        key.equalsIgnoreCase("MONGO_URL") || key.equalsIgnoreCase("MONGODB_URI") || key.equalsIgnoreCase("REDIS_URL") ||
                         key.equalsIgnoreCase("REDIS_HOST") || key.equalsIgnoreCase("REDIS_PORT") || key.equalsIgnoreCase("CACHE_URL")
                     );
                 } else {
-                    merged.keySet().removeIf(key -> 
-                        key.equalsIgnoreCase("SPRING_DATASOURCE_URL") || key.equalsIgnoreCase("SPRING_DATASOURCE_USERNAME") || 
-                        key.equalsIgnoreCase("SPRING_DATASOURCE_PASSWORD") || key.equalsIgnoreCase("SPRING_DATA_MONGODB_URI") || 
-                        key.equalsIgnoreCase("SPRING_DATA_REDIS_HOST") || key.equalsIgnoreCase("SPRING_DATA_REDIS_PORT") || 
+                    merged.keySet().removeIf(key ->
+                        key.equalsIgnoreCase("SPRING_DATASOURCE_URL") || key.equalsIgnoreCase("SPRING_DATASOURCE_USERNAME") ||
+                        key.equalsIgnoreCase("SPRING_DATASOURCE_PASSWORD") || key.equalsIgnoreCase("SPRING_DATA_MONGODB_URI") ||
+                        key.equalsIgnoreCase("SPRING_DATA_REDIS_HOST") || key.equalsIgnoreCase("SPRING_DATA_REDIS_PORT") ||
                         key.equalsIgnoreCase("SPRING_REDIS_HOST") || key.equalsIgnoreCase("SPRING_DATA_REDIS_PORT")
                     );
                 }
             }
         }
-        
+
         java.util.List<String> result = new java.util.ArrayList<>();
         for (var entry : merged.entrySet()) {
             String value = entry.getValue();
+            if (value == null || value.trim().isEmpty() || value.trim().equals("''") || value.trim().equals("\"\"")) {
+                continue; // 🛑 INVARIANT: Never inject empty environment variables (KEY= or KEY="")
+            }
             String escaped = value.replace("'", "'\\''");
             result.add("-e " + entry.getKey() + "='" + escaped + "'");
         }
@@ -1415,7 +1912,7 @@ public class SSMDeployService {
             }
         }
         if (!duplicates.isEmpty()) {
-            throw new IllegalStateException("Invariant Violation: Docker run command contains duplicate environment key(s): " 
+            throw new IllegalStateException("Invariant Violation: Docker run command contains duplicate environment key(s): "
                 + duplicates + " in command: " + cmd);
         }
     }
@@ -1437,17 +1934,17 @@ public class SSMDeployService {
         }
         progressLog.accept("\n🚨 ===== DEPLOYMENT FAILURE RUNTIME DIAGNOSTICS =====");
         progressLog.accept("Collecting host container status, logs, and network configuration...");
-        
+
         List<String> diagnosticCmds = new java.util.ArrayList<>();
         diagnosticCmds.add("echo '=== DOCKER PS ===' && docker ps -a");
         diagnosticCmds.add("echo '=== AUTOPILOT NETWORK ===' && docker network inspect autopilot 2>/dev/null || echo 'No network'");
         diagnosticCmds.add("echo '=== DOCKER VOLUME INSPECT ===' && docker volume ls && docker volume inspect $(docker volume ls -q) 2>/dev/null || true");
-        
+
         if (dependencyContainer != null && !dependencyContainer.isBlank()) {
             diagnosticCmds.add("echo '=== DEPENDENCY INSPECT: " + dependencyContainer + " ===' && docker inspect " + dependencyContainer + " 2>/dev/null");
             diagnosticCmds.add("echo '=== DEPENDENCY LOGS (LAST 150 LINES): " + dependencyContainer + " ===' && docker logs --tail 150 " + dependencyContainer + " 2>&1");
         }
-        
+
         if (appContainer != null && !appContainer.isBlank()) {
             diagnosticCmds.add("echo '=== APPLICATION INSPECT: " + appContainer + " ===' && docker inspect " + appContainer + " 2>/dev/null");
             diagnosticCmds.add("echo '=== APPLICATION LOGS (LAST 150 LINES): " + appContainer + " ===' && docker logs --tail 150 " + appContainer + " 2>&1");
@@ -1460,7 +1957,7 @@ public class SSMDeployService {
         diagnosticCmds.add("echo '=== FREE MEMORY ===' && free -h");
         diagnosticCmds.add("echo '=== DISK SPACE ===' && df -h");
         diagnosticCmds.add("echo '=== TOP PROCESSES ===' && top -bn1 | head -n 30");
-        
+
         for (String cmd : diagnosticCmds) {
             try {
                 String out = runSingleDiagnosticCommand(ssmClient, instanceId, cmd);
@@ -1508,5 +2005,57 @@ public class SSMDeployService {
         } catch (Exception e) {
             return "ERROR: " + e.getMessage();
         }
+    }
+
+    private String resolveExecutable(String framework) {
+        if (framework == null) return "generic";
+        String fw = framework.toLowerCase();
+        if (fw.contains("django") || fw.contains("flask") || fw.contains("fastapi") || fw.contains("python")) {
+            return "python3";
+        }
+        if (fw.contains("node") || fw.contains("express") || fw.contains("next") || fw.contains("react")) {
+            return "node";
+        }
+        if (fw.contains("laravel") || fw.contains("php")) {
+            return "php";
+        }
+        if (fw.contains("rails") || fw.contains("ruby")) {
+            return "ruby";
+        }
+        if (fw.contains("spring") || fw.contains("boot") || fw.contains("java")) {
+            return "java";
+        }
+        return "generic";
+    }
+
+    public static String buildDockerExecCommand(String appRoot, String containerName, List<String> commandTokens) {
+        StringBuilder sb = new StringBuilder("docker exec -w ");
+        sb.append(quote(appRoot)).append(" ").append(quote(containerName));
+        for (String token : commandTokens) {
+            sb.append(" ").append(quote(token));
+        }
+        return sb.toString();
+    }
+
+    private static String quote(String token) {
+        if (token == null) return "\"\"";
+        return "\"" + token.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("`", "\\`") + "\"";
+    }
+
+    private static java.util.Map<String, String> extractEnvMap(List<String> envFlags) {
+        java.util.Map<String, String> map = new java.util.HashMap<>();
+        if (envFlags != null) {
+            for (String flag : envFlags) {
+                if (flag != null && flag.startsWith("-e ")) {
+                    String pair = flag.substring(3).trim();
+                    if (pair.startsWith("'") && pair.endsWith("'")) pair = pair.substring(1, pair.length() - 1);
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        map.put(pair.substring(0, eq), pair.substring(eq + 1));
+                    }
+                }
+            }
+        }
+        return map;
     }
 }

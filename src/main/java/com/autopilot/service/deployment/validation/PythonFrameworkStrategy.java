@@ -13,11 +13,14 @@ public class PythonFrameworkStrategy implements FrameworkStrategy {
 
     @Override
     public List<String> expectedManifestFiles() {
-        return List.of("requirements.txt", "pyproject.toml", "Pipfile");
+        return List.of("requirements.txt", "pyproject.toml", "Pipfile", "poetry.lock", "uv.lock", "manage.py");
     }
 
     @Override
     public BuildCommand buildCommand() {
+        if (service.getPythonRuntimeContext() != null && service.getPythonRuntimeContext().getResolvedBuildCommand() != null) {
+            return new BuildCommand(service.getPythonRuntimeContext().getResolvedBuildCommand());
+        }
         return new BuildCommand(service.getBuildCommand());
     }
 
@@ -32,6 +35,9 @@ public class PythonFrameworkStrategy implements FrameworkStrategy {
 
     @Override
     public int containerPort() {
+        if (service.getPythonRuntimeContext() != null && service.getPythonRuntimeContext().getResolvedContainerPort() != null) {
+            return service.getPythonRuntimeContext().getResolvedContainerPort();
+        }
         return service.getPort() != null ? service.getPort() : 8000;
     }
 
@@ -87,7 +93,9 @@ public class PythonFrameworkStrategy implements FrameworkStrategy {
 
     @Override
     public List<String> criticalEnvVars() {
+        if (service.getPythonRuntimeContext() != null && service.getPythonRuntimeContext().getResolvedSettingsModule() != null) {
+            return List.of("DJANGO_SETTINGS_MODULE");
+        }
         return List.of("DATABASE_URL");
     }
 }
-

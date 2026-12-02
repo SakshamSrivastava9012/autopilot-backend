@@ -24,6 +24,7 @@ public class RuntimeContext {
     private final Map<String, Object> resolvedObjects = new ConcurrentHashMap<>();
     private ExecutionGraph executionGraph;
     private final ExecutionTimeline executionTimeline;
+    private ImmutableDeploymentRuntime immutableDeploymentRuntime;
 
     public RuntimeContext(String deploymentId,
                           DeploymentManifest deploymentManifest,
@@ -83,5 +84,24 @@ public class RuntimeContext {
 
     public Map<String, Object> getAllResolvedObjects() {
         return Collections.unmodifiableMap(resolvedObjects);
+    }
+
+    public ImmutableDeploymentRuntime getImmutableDeploymentRuntime() {
+        return immutableDeploymentRuntime;
+    }
+
+    public ImmutableDeploymentRuntime getImmutableDeploymentRuntime(String serviceId) {
+        ImmutableDeploymentRuntime res = (ImmutableDeploymentRuntime) getResolvedObject("ImmutableDeploymentRuntime_" + serviceId);
+        if (res == null) {
+            res = immutableDeploymentRuntime;
+        }
+        return res;
+    }
+
+    public void setImmutableDeploymentRuntime(ImmutableDeploymentRuntime immutableDeploymentRuntime) {
+        this.immutableDeploymentRuntime = immutableDeploymentRuntime;
+        if (immutableDeploymentRuntime != null) {
+            putResolvedObject("ImmutableDeploymentRuntime", immutableDeploymentRuntime);
+        }
     }
 }

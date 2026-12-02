@@ -1,0 +1,654 @@
+DEPLOYRIX ARCHITECTURE SPECIFICATION
+================================================================================
+Version: 5.8.0
+Platform Profile: V5_PRODUCTION
+Status: ACTIVE / PROVISIONED
+
+================================================================================
+1. PROJECT OVERVIEW
+================================================================================
+
+1.1 Purpose
+Deployrix is a self-healing, autonomous, zero-configuration application deployment
+orchestration platform designed to run in AWS environments. It eliminates manual
+configuration drift, hardcoded scripts, and framework-specific deployment logic by
+providing a universal, contract-driven, automated delivery pipeline.
+
+Deployrix detects repositories, constructs dependency graphs, provisions infrastructure,
+builds OCI container images, deploys containers to EC2 virtual hosts, configures
+Nginx reverse routing proxies, and validates configuration consumption at runtime.
+
+1.2 High Level Architecture
+Deployrix is built on a service-oriented Spring Boot backend that communicates with
+AWS infrastructure via Terraform and SSM (Systems Manager). The architecture is divided
+into four distinct layers:
+
+1. Analysis & Graph Layer:
+   Clones target code repositories, runs language/framework detection, discovers
+   internal and external dependencies, and builds an immutable Repository Graph.
+
+2. Invariant Validation Layer:
+   Executes pre-build readiness validations and enforces semantic API/capability contracts
+   (Production Readiness Validation Engine) to catch misconfigured dependencies and variables
+   before the docker build stage.
+
+3. Build & Orchestration Layer:
+   Generates optimized multi-stage Dockerfiles, builds OCI images, pushes to AWS ECR,
+   provisions databases/caches on AWS via Terraform/RDS, and launches docker networks.
+
+4. Runtime & Verification Layer:
+   Starts application containers on target EC2 hosts, runs the Stateful Wait Engine,
+   polls container readiness, configures Nginx ingress controllers, inspects connectivity
+   via the Universal Connectivity Verification Engine (UCE), and verifies environment
+   consumption at the application-runtime level (Configuration Consumption Verifier).
+
+1.3 Goals
+- Zero Source Modification: Deployrix never modifies user application source code or settings.
+- Framework Autonomy: Platform handles Django, Spring Boot, Laravel, Node, Rails, Go, Rust, etc.,
+  without requiring custom configuration files from the application owner.
+- Dynamic Configuration Injection: Injects environment variables dynamically and validates
+  their consumption via active container shell introspection and process log monitoring.
+- Self-Healing: Retries builds automatically with dependency adjustments on failure.
+
+1.4 Supported Languages
+Java, Kotlin, Python, JavaScript, TypeScript, PHP, Ruby, Go, Rust, Elixir, C#.
+
+1.5 Supported Frameworks
+Spring Boot, Micronaut, Quarkus, Dropwizard, Ktor, Django, FastAPI, Flask, Express,
+NestJS, Next.js, Laravel, Symfony, Ruby on Rails, Phoenix, ASP.NET Core, Go Native,
+Rust Rocket/Axum.
+
+1.6 Deployment Targets
+AWS EC2 Instances running Docker Engine, managed via AWS Systems Manager (SSM).
+AWS RDS MySQL/PostgreSQL databases.
+Nginx Reverse Proxy Ingress Router.
+
+1.7 Current Implementation Status
+Fully operational. All pipelines compile and pass 445 unit and integration tests.
+Decoupled verification layers are fully wired into the 11-stage DeploymentPipelineService.
+
+================================================================================
+2. PACKAGE STRUCTURE
+================================================================================
+
+src/main/java/com/autopilot
+├── AutopilotBackendApplication.java
+│   └── (Entry point for the Spring Boot Orchestrator application)
+│
+├── analyzer
+│   ├── RepoAnalyzerService.java (Repository code analysis interface)
+│   ├── RepoAnalyzerServiceImpl.java (Standard repository scanner implementation)
+│   ├── ServiceClassifier.java (Classifies nodes as backend/frontend/database/etc)
+│   ├── discovery (Language and framework specific detectors)
+│   │   ├── DjangoDetector.java
+│   │   ├── SpringDetector.java
+│   │   ├── ExpressDetector.java
+│   │   ├── LaravelDetector.java
+│   │   └── FallbackDetector.java
+│   └── model
+│       ├── RepoAnalysisResult.java (Analysis output container)
+│       ├── ServiceConfig.java (Service specification metadata)
+│       ├── FrameworkType.java (Supported frameworks enum)
+│       └── FrameworkMetadata.java (Metadata constraints)
+│
+├── config
+│   ├── JwtAuthFilter.java (JWT stateless auth validation filter)
+│   ├── SecurityConfig.java (Web security context configurations)
+│   └── WebConfig.java (CORS and MVC route configurations)
+│
+├── controller
+│   ├── AuthController.java (Authentication routes)
+│   ├── DeploymentController.java (Deployment triggers and status routes)
+│   └── ServiceConfigController.java (Service configuration editing endpoint)
+│
+├── dto
+│   ├── DeployedService.java (Information about a live deployed container)
+│   ├── DeploymentManifest.java (The formal blueprint of the deployment plan)
+│   ├── TerraformResult.java (Terraform execution outputs)
+│   └── RouteDescriptor.java (Reverse proxy ingress route specifications)
+│
+├── entity
+│   ├── User.java (Platform user database entity)
+│   └── Deployment.java (Deployment history, status, and credentials entity)
+│
+├── enums
+│   └── DeploymentStatus.java (Deployment lifecycle enum: CLONING, BUILDING, etc)
+│
+├── graph
+│   ├── RepositoryGraph.java (The multi-service graph data structure)
+│   ├── RepositoryNode.java (Represents a single detected codebase service)
+│   ├── RepositoryEdge.java (Represents a dependency relationship between services)
+│   ├── RepositoryGraphBuilder.java (Builds graph from analyzer output)
+│   ├── RepositoryGraphValidator.java (Validates cyclic dependencies and roles)
+│   ├── GraphValidationReport.java (Graph constraints violations tracker)
+│   └── detector (Build-time dependency scanners)
+│       ├── SpringDependencyDetector.java
+│       ├── PythonDependencyDetector.java
+│       └── NodeDependencyDetector.java
+│
+├── repository
+│   ├── UserRepository.java (User JPA repository)
+│   └── DeploymentRepository.java (Deployment JPA repository)
+│
+├── service
+│   ├── PortAllocatorService.java (Dynamic host port reservation)
+│   ├── BuildMetadataService.java (Extracts git commit and version info)
+│   ├── VersionIntegrityValidator.java (Verifies integrity at startup)
+│   ├── aws
+│   │   ├── CredentialResolverService.java (Resolves IAM roles and credentials)
+│   │   ├── DockerPushService.java (Pushes images to AWS ECR registries)
+│   │   ├── RdsProvisioningService.java (Provisions AWS RDS instances)
+│   │   └── SecretsManagerService.java (Manages secure configurations on AWS)
+│   │
+│   ├── deployment
+│   │   ├── DeploymentPipelineService.java (Main 11-stage orchestrator)
+│   │   ├── DockerfileGenerator.java (Dynamic builder for multi-stage Dockerfiles)
+│   │   ├── DockerBuilder.java (Coordinates image builds and tagging)
+│   │   ├── StartupResilienceService.java (Manages self-healing build attempts)
+│   │   ├── EnvironmentResolver.java (Resolves injected environment variables)
+│   │   ├── HealthCheckService.java (MIME and HTTP checking engine)
+│   │   │
+│   │   ├── v5 (Immutable Runtime Contract specifications)
+│   │   │   └── runtime
+│   │   │       ├── contract (Stores execution contexts and startup requirements)
+│   │   │       │   ├── RuntimeExecutionContract.java
+│   │   │       │   ├── RuntimeEngine.java
+│   │   │       │   └── RuntimeContractAuditor.java
+│   │   │       ├── preparation (Universal Runtime Preparation Layer)
+│   │   │       │   ├── UniversalRuntimePreparationLayer.java
+│   │   │       │   ├── FilesystemPreparation.java
+│   │   │       │   ├── DatabasePreparation.java
+│   │   │       │   ├── EnvironmentPreparation.java
+│   │   │       │   ├── HealthPreparation.java
+│   │   │       │   ├── SecurityPreparation.java
+│   │   │       │   └── RuntimePreparation.java
+│   │   │       └── verification
+│   │   │           └── engine (SSM container state validation, Puppeteer checks)
+│   │   │               ├── RuntimeVerificationPlatformV5.java
+│   │   │               └── PuppeteerVerificationRunner.java
+│   │   │
+│   │   ├── v7 (Universal Connectivity Engine)
+│   │   │   └── uce
+│   │   │       ├── UniversalConnectivityVerificationEngine.java
+│   │   │       ├── TrafficInspectionEngine.java
+│   │   │       └── UniversalBackendContractDiscoveryEngine.java
+│   │   │
+│   │   ├── v8 (Runtime Configuration Consumption engine)
+│   │   │   └── runtime
+│   │   │       └── config
+│   │   │           ├── RuntimeConfigurationConsumptionSnapshot.java
+│   │   │           ├── RuntimeConfigurationConsumer.java
+│   │   │           ├── FallbackRuntimeConfigurationConsumer.java
+│   │   │           ├── DjangoRuntimeConsumer.java
+│   │   │           ├── SpringRuntimeConsumer.java
+│   │   │           ├── LaravelRuntimeConsumer.java
+│   │   │           ├── FrameworkConsumerRegistry.java
+│   │   │           ├── ConfigurationConsumptionReport.java
+│   │   │           └── ConfigurationConsumptionVerifier.java
+│   │   │
+│   │   ├── production (Production Readiness Invariants Engine)
+│   │   │   ├── engine (ProductionReadinessEngine & UniversalConfigurationResolutionEngine)
+│   │   │   ├── adapter (FrameworkConfigurationAdapter implementations)
+│   │   │   └── validator (ProductionReadinessValidator implementations)
+│   │   │       ├── ProductionReadinessValidator.java
+│   │   │       ├── CorsProductionValidator.java
+│   │   │       ├── DatabaseProductionValidator.java
+│   │   │       ├── HostProductionValidator.java
+│   │   │       ├── HttpProductionValidator.java
+│   │   │       ├── ReverseProxyProductionValidator.java
+│   │   │       ├── SecretProductionValidator.java
+│   │   │       ├── SecurityProductionValidator.java
+│   │   │       ├── FilesystemValidator.java
+│   │   │       ├── RuntimePermissionValidator.java
+│   │   │       ├── SQLiteValidator.java
+│   │   │       ├── RuntimeUserValidator.java
+│   │   │       ├── WritablePathValidator.java
+│   │   │       ├── PlaceholderEnvironmentValidator.java
+│   │   │       ├── DatabaseConnectivityValidator.java
+│   │   │       └── HealthValidator.java
+│   │   │
+│   │   └── validation
+│   │       ├── DeploymentValidationEngine.java (Orchestrates pre-build rules)
+│   │       ├── CanonicalServiceValidator.java (Validates naming and roles)
+│   │       └── BuildValidationPipeline.java (Validates built docker metadata)
+│   │
+│   └── infrastructure
+│       ├── CapacityPlanner.java (Determines host capacity and resources)
+│       ├── NginxConfigService.java (Pushes Nginx configuration routes to host)
+│       ├── UniversalNginxGenerator.java (Generates nginx.conf based on manifest)
+│       ├── CanonicalProxyPath.java (Resolves path rewriting behaviors)
+│       └── ec2
+│           ├── EC2DeployService.java (Spins up/down target EC2 instances)
+│           ├── SSMDeployService.java (Executes shell operations via AWS Systems Manager)
+│           ├── StatefulWaitEngine.java (Monitors startup status of container processes)
+│           └── wait
+│               ├── UniversalContainerReadinessEngine.java (Evaluates readiness)
+│               └── HealthNegotiationEngine.java (Negotiates health strategies)
+│
+└── worker
+    └── DeploymentWorkerPool.java (Orchestrates async deployment worker threads)
+
+================================================================================
+3. CORE COMPONENTS
+================================================================================
+
+3.1 DeploymentPipelineService
+- Package: com.autopilot.service.deployment
+- Responsibility: Orchestrates the 11-stage deployment process, executes build retries,
+  coordinates database/cache creation, triggers container execution, starts reverse
+  proxy mappings, and triggers the verification engines.
+- Dependencies: SSMDeployService, DockerBuilder, DockerfileGenerator, CapacityPlanner,
+  NginxConfigService, HealthCheckService, RuntimeVerificationPlatformV5,
+  UniversalConnectivityVerificationEngine, ConfigurationConsumptionVerifier,
+  ProductionReadinessEngine, DeploymentRepository, DeploymentLogService.
+- Callers: DeploymentWorkerPool.
+- Returns: DeployedService configuration summaries and states.
+- Major Methods:
+  * `deploy(Deployment deployment)`: Entrypoint for initiating deployment.
+  * `executePipeline(Deployment deployment, RepoAnalysisResult analysis)`: Runs the stages.
+- Interaction: Serves as the central state machine triggering all other components.
+
+3.2 RepoAnalyzerService
+- Package: com.autopilot.analyzer
+- Responsibility: Clones the Git repository, performs static scans of configuration
+  modules, build packages, dependencies, and files to detect technological stacks.
+- Dependencies: None.
+- Callers: DeploymentPipelineService.
+- Returns: RepoAnalysisResult containing list of discovered services and requirements.
+- Major Methods:
+  * `analyze(String repoUrl, String branch, String baseDirectory)`: Scans the codebase.
+
+3.3 ProductionReadinessEngine
+- Package: com.autopilot.service.deployment.production.engine
+- Responsibility: Audits the expected capabilities against resolved system configurations
+  before any docker image builds. Prevents deployment if fatal mismatches are present.
+- Dependencies: List<ProductionReadinessValidator>, UniversalConfigurationResolutionEngine.
+- Callers: DeploymentPipelineService.
+- Returns: ProductionReadinessReport.
+- Major Methods:
+  * `verify(Deployment d, ServiceConfig s)`: Runs validator rules for the service.
+
+3.4 SSMDeployService
+- Package: com.autopilot.service.infrastructure.ec2
+- Responsibility: Communicates with EC2 instances using the AWS SSM command API,
+  running shell scripts, managing docker commands, and capturing standard outputs/errors.
+- Dependencies: CredentialResolverService.
+- Callers: DeploymentPipelineService, StatefulWaitEngine, Framework consumers.
+- Returns: Raw console strings or command execution structures.
+- Major Methods:
+  * `runCommandAndGetOutput(String instanceId, String cmd, String region, AwsCredentialsDto creds)`
+
+3.5 StatefulWaitEngine
+- Package: com.autopilot.service.infrastructure.ec2
+- Responsibility: Performs post-startup container monitoring. Uses `docker inspect` to watch
+  process health, parses startup exit codes, and waits until the container is ready.
+- Dependencies: SSMDeployService, UniversalContainerReadinessEngine, HealthNegotiationEngine.
+- Callers: DeploymentPipelineService.
+- Returns: Boolean (indicating successful healthy startup).
+- Major Methods:
+  * `waitForContainer(String instanceId, String containerName, ServiceConfig config, ...)`
+
+3.6 UniversalConnectivityVerificationEngine (UCE)
+- Package: com.autopilot.service.deployment.v7.uce
+- Responsibility: Verifies end-to-end network connectivity between service containers
+  on the EC2 host. Evaluates routing paths, CORS settings, and checks logs for connection failures.
+- Dependencies: SSMDeployService, TrafficInspectionEngine, UniversalBackendContractDiscoveryEngine.
+- Callers: DeploymentPipelineService (Stage 11).
+- Returns: ConnectivityReport.
+- Major Methods:
+  * `verifyConnectivity(Deployment d, List<ServiceConfig> services, ...)`
+
+3.7 ConfigurationConsumptionVerifier
+- Package: com.autopilot.service.deployment.v8.runtime.config
+- Responsibility: Introspects container processes to ensure they successfully consume
+  the injected variables. Identifies configuration ignore states and mismatches.
+- Dependencies: FrameworkConsumerRegistry, SSMDeployService.
+- Callers: DeploymentPipelineService (Stage 9 - Post Deploy Verification).
+- Returns: ConfigurationConsumptionReport.
+- Major Methods:
+  * `verify(Deployment d, ServiceConfig s, String container, String region, ...)`
+
+3.8 UniversalRuntimePreparationLayer
+- Package: com.autopilot.service.deployment.v5.runtime.preparation
+- Responsibility: Orchestrates generic, framework-agnostic runtime preparation modules immediately before container startup on target environments.
+- Modules:
+  * FilesystemPreparation: Checks target user ID, initializes volume structures, and corrects permissions using least privilege.
+  * DatabasePreparation: Validates SQLite storage folders, WAL/journal configuration, and checks dependency statuses.
+  * EnvironmentPreparation: Checks for placeholder environment values and alerts developers.
+  * HealthPreparation: Coordinates dynamic readiness and health checks.
+  * SecurityPreparation: Enforces restricted security privileges.
+  * RuntimePreparation: Identifies and verifies framework target environment capabilities.
+- Dependencies: None.
+- Callers: SSMDeployService.
+- Returns: List of shell command strings to execute.
+- Major Methods:
+  * `prepareRuntime(...)`: Prepares all modules and returns list of deployment step commands.
+
+================================================================================
+4. CORE MODELS
+================================================================================
+
+4.1 Deployment
+- Package: com.autopilot.entity
+- Fields: `id`, `repoUrl`, `branch`, `publicIp`, `ec2InstanceId`, `status`, `logs`,
+  `customEnvVarsJson`, `deployedServicesJson`, `rdsEndpoint`, `assignedPort`.
+- Purpose: Represents a persistent deployment database record.
+- Creators: DeploymentController.
+- Consumers: DeploymentPipelineService, DB repositories.
+- Lifecycle: Spans from creation to active run and final teardown.
+
+4.2 ServiceConfig
+- Package: com.autopilot.analyzer.model
+- Fields: `serviceId`, `name`, `framework`, `role` (api/frontend/db), `path`, `port`,
+  `dependencies`, `startCommand`, `buildCommand`.
+- Purpose: Stores metadata discovered during static analysis.
+- Creators: RepoAnalyzerService.
+- Consumers: DeploymentPlanner, DeploymentPipelineService, DockerfileGenerator.
+
+4.3 RepositoryGraph
+- Package: com.autopilot.graph
+- Fields: `nodes` (List<RepositoryNode>), `edges` (List<RepositoryEdge>).
+- Purpose: Represents service relationship topology (e.g. backend depends on DB).
+- Creators: RepositoryGraphBuilder.
+- Consumers: RepositoryGraphValidator, DeploymentPipelineService.
+
+4.4 RuntimeExecutionContract
+- Package: com.autopilot.service.deployment.v5.runtime.contract
+- Fields: `startupCommand`, `entrypoint`, `cmd`, `runtimeExecutable`, `workingDirectory`,
+  `framework`, `preStartupCommands`, `migrationCommands`, `postStartupCommands`.
+- Purpose: Enforces immutable execution specifications inside docker containers.
+- Creators: RuntimeEngine.
+- Consumers: RuntimeContractAuditor, SSMDeployService.
+
+4.5 ConfigurationConsumptionReport
+- Package: com.autopilot.service.deployment.v8.runtime.config
+- Fields: `deploymentId`, `serviceId`, `serviceName`, `findings` (List<Finding>).
+- Finding Fields: `capability`, `expectedValue`, `injectedValue`, `consumedValue`,
+  `observedBehaviour`, `status` ("PASSED"/"FAILED"), `rootCause`.
+- Purpose: Reports actual variable ingestion issues.
+- Creators: ConfigurationConsumptionVerifier.
+- Consumers: DeploymentPipelineService (logged as non-fatal warnings).
+
+================================================================================
+5. DEPLOYMENT PIPELINE
+================================================================================
+
+Stage 1: Clone
+- Clones target Git repository to local build workspace directory (`/tmp/autopilot-workspaces`).
+- Checks version integrity diagnostics.
+
+Stage 2: Repository Analysis & Graph Generation
+- Scans files, build packaging directories, and dependencies.
+- Builds multi-service Repository Graph.
+- Validates graph roles and structural sanity (CanonicalServiceValidator).
+
+Stage 3: Pre-Build Readiness Validation
+- Runs the Production Readiness Engine to confirm that required environment configurations
+  exist for framework adapters. Prevents builds if fatal parameters are missing.
+
+Stage 4: Dependency Provisioning
+- Creates RDS PostgreSQL/MySQL databases or Redis cache instances via Terraform
+  if capabilities require them.
+
+Stage 5: Infrastructure Provisioning
+- Spins up or secures AWS EC2 instances. Injects IAM profiles, security rules, and SSH keys.
+
+Stage 6: Dockerfile & Asset Compilation
+- Generates framework-specific multi-stage Dockerfiles.
+- Normalizes base paths and configures frontend assets (FrontendPatcherService).
+
+Stage 7: Docker Image Build
+- Runs `docker build` via local Docker CLI to build image tags.
+- Captures logs. Automatically retries with configuration fixes if failure occurs.
+
+Stage 8: Push Image to ECR
+- Logs into AWS ECR, creates ECR repository, tags the build image, and pushes the image.
+
+Stage 9: Container Execution & Stateful Wait
+- Deploys container onto EC2 virtual hosts via SSM.
+- Enforces runtime contract rules.
+- Monitors container startup via the Stateful Wait Engine until health checks pass.
+
+Stage 10: Ingress Reverse Proxy Configuration
+- Generates dynamic nginx.conf mapping route paths to correct container ports.
+- Deploys Nginx container on the EC2 host and reloads.
+
+Stage 11: End-to-End Verification
+- Runs UCE (Universal Connectivity Verification Engine) to inspect cross-service routing.
+- Runs ConfigurationConsumptionVerifier to verify runtime environment consumption.
+- Completes deployment.
+
+================================================================================
+6. REPOSITORY ANALYSIS ENGINE
+================================================================================
+
+6.1 Discovery Pipeline
+The engine executes a 4-tier scan: Dockerfile detection -> Build file templates ->
+AI Classifier -> Fallback options.
+- Scans `package.json`, `requirements.txt`, `pom.xml`, `build.gradle`, `Gemfile`,
+  `mix.exs`, `Cargo.toml`, `go.mod`.
+- ServiceClassifier identifies roles based on dependency content and file mappings.
+
+6.2 Graph Construction
+- RepositoryGraphBuilder converts analyzed directories into nodes.
+- Evaluates cross-references (e.g. backend fetching database parameters).
+- RepositoryGraphValidator scans the resulting edges for cyclic references.
+
+================================================================================
+7. INFRASTRUCTURE ENGINE
+================================================================================
+
+7.1 Terraform Management
+TerraformService manages dynamic infrastructure state.
+- Executes `terraform init`, `terraform apply` for spinning up RDS database resources.
+- Maps RDS connection strings and inputs.
+
+7.2 Host Deployment
+- EC2DeployService handles AWS EC2 instance lifecycles.
+- PortAllocatorService monitors assigned host ports, preventing routing collisions.
+- SSMDeployService runs standard setups: installs Docker Engine, creates custom networks.
+
+================================================================================
+8. RUNTIME ENGINE
+================================================================================
+
+8.1 Abstraction
+- RuntimeEngine maps the target Framework type into standard execution specifications
+  (RuntimeExecutionContract).
+- Container capabilities are validated at boot using process audits.
+
+8.2 Stateful Wait & Health Negotiation
+- StatefulWaitEngine polls the docker container status.
+- HealthNegotiationEngine maps framework properties to liveness/readiness actions
+  (TCP check vs HTTP path check).
+- Evaluates container health using process status codes.
+
+================================================================================
+9. DOCKER SYSTEM
+================================================================================
+
+9.1 Dockerfile Generation
+DockerfileGenerator builds robust multi-stage Dockerfiles based on framework parameters.
+- Uses alpine/slim base runtimes to ensure small image footfalls.
+- Handles compilation steps (e.g., `npm run build` or `go build`) and separates
+  distroless runtime execution stages.
+
+9.2 Registry & Environment
+- DockerPushService authenticates with AWS ECR, pushing image tags.
+- SSMDeployService starts containers using correct runtime arguments, security rules,
+  volume mounts, and env variables.
+
+================================================================================
+10. REVERSE PROXY SYSTEM
+================================================================================
+
+10.1 Nginx Routing Ingress
+- UniversalNginxGenerator creates server config blocks containing routing locations
+  for detected backend APIs and frontend assets.
+- CanonicalProxyPath resolves sub-path rewrites and trailing slashes.
+- Routes:
+  * Backend API endpoints: proxy-passed to target ports, headers adjusted.
+  * Static frontends: mapped to static volumes or served via single-page-app parameters.
+
+================================================================================
+11. VALIDATION SYSTEM
+================================================================================
+
+11.1 Validation Architecture
+Decoupled into pre-build validation, post-build validation, and post-deploy runtime verification.
+- Pre-build: CanonicalServiceValidator checks naming standards. ProductionReadinessEngine
+  validates that necessary connections are resolved.
+- Post-build: BuildValidationPipeline validates image structure.
+- Post-deploy: ConfigurationConsumptionVerifier audits variable ingestion.
+
+================================================================================
+12. CONFIGURATION SYSTEM
+================================================================================
+
+12.1 Environment Ingestion Flow
+1. Expected Config: Discovered capabilities during repo analysis.
+2. Injected Config: Environment variables set in container run specs.
+3. Consumed Config: Values actually loaded by the running process.
+4. Observed Behavior: Output and connection states monitored via logs.
+
+Verification comparing these states is performed by `ConfigurationConsumptionVerifier`.
+
+================================================================================
+13. DEPENDENCY PROVISIONING
+================================================================================
+
+13.1 Database & Cache Auto-Resolution
+- Discovered capabilities trigger provisioning steps in `DependencyProvisionService`.
+- RDS MySQL/PostgreSQL databases are provisioned using target parameters.
+- Connection endpoints are dynamically injected into environment configs (e.g. `DATABASE_URL`).
+
+================================================================================
+14. HEALTH SYSTEM
+================================================================================
+
+14.1 Liveness & Readiness Actions
+Health checks are executed by `HealthCheckService` and `StatefulWaitEngine`.
+- Framework liveness paths are determined dynamically (e.g. Django `/health`,
+  Spring `/actuator/health`).
+- Checks response codes and content MIME types.
+
+================================================================================
+15. RUNTIME DIAGNOSTICS
+================================================================================
+
+15.1 SSM Log Auditing
+- Captures last 200 lines of container logs on EC2 hosts.
+- Scans logs for exception signatures:
+  * Host validation issues: `DisallowedHost`, `SuspiciousOperation`.
+  * Database issues: `Connection refused`, `Access denied`, `PSQLException`.
+  * Secrets issues: `SECRET_KEY is empty`, `Missing required key`.
+- Logs failures as warnings, keeping deployments non-fatal.
+
+================================================================================
+16. SECURITY
+================================================================================
+
+16.1 Key Protections
+- Variables: Credentials are masked before outputting to logs.
+- AWS SSM: Access requires IAM roles and credentials.
+- Container Ingress: Handled via private container host networks.
+
+================================================================================
+17. ARCHITECTURE DECISION RECORDS (ADRs)
+================================================================================
+
+ADR-001: Separation of Configuration Injection and Consumption
+- Context: Deployments were succeeding, but apps failed at runtime because they ignored
+  injected variables.
+- Decision: Differentiate between Injection and Consumption. Add SSM-based container
+  introspection to audit actual process states.
+- Impact: Non-intrusive container validation without source file modifications.
+
+ADR-002: Non-Fatal Runtime Warnings
+- Context: Strict pre-build validations blocked pipelines on minor configuration drifts.
+- Decision: Pre-build remains fatal for missing requirements. Post-deploy consumption checks
+  are logged as warnings, letting application owners resolve issues.
+- Impact: Reliable pipeline executions.
+
+ADR-003: Universal Contract Decoupling
+- Context: Dynamic framework requirements caused codebase bloating.
+- Decision: Implement contract-driven classes (`RuntimeConfigurationConsumer`,
+  `FrameworkConsumerRegistry`) to separate pipelines from framework-specific code.
+- Impact: Clean extension structures.
+
+================================================================================
+18. EXTENSION POINTS
+================================================================================
+
+18.1 Adding New Frameworks
+1. Create a consumer class inheriting from `FallbackRuntimeConfigurationConsumer`.
+2. Override `supports(String framework)` to support the target framework.
+3. Implement `consume(...)` to extract runtime variables using framework-specific CLIs.
+4. FrameworkConsumerRegistry automatically registers the new bean.
+
+================================================================================
+19. SEQUENCE DIAGRAMS
+================================================================================
+
+Deployment Pipeline Run Sequence:
+
+User Trigger -> DeploymentWorkerPool -> DeploymentPipelineService
+   -> RepoAnalyzerService (Clones & Analyzes Repo)
+   -> RepositoryGraphEngine (Generates Graph)
+   -> ProductionReadinessEngine (Validates Pre-build Variables)
+   -> DependencyProvisionService (Provisions RDS Databases / Caches)
+   -> EC2DeployService (Secures Virtual Hosts)
+   -> DockerfileGenerator (Generates Multi-stage Dockerfile)
+   -> DockerBuilder (Builds OCI Image)
+   -> DockerPushService (Pushes Image to ECR)
+   -> SSMDeployService (Executes Container with Env Injections)
+      --> UniversalRuntimePreparationLayer (Runs Pre-Flight Modules)
+   -> StatefulWaitEngine (Checks Container Liveness / Readiness)
+   -> UniversalNginxGenerator (Generates Ingress Proxy Routes)
+   -> ConfigurationConsumptionVerifier (Inspects Consumed Variables & Logs)
+   -> Complete Status -> Database Persist
+
+================================================================================
+20. CLASS DEPENDENCY GRAPH
+================================================================================
+
+- DeploymentPipelineService
+  ├── RepoAnalyzerService
+  ├── RepositoryGraphEngine
+  ├── ProductionReadinessEngine
+  ├── DependencyProvisionService
+  ├── EC2DeployService
+  ├── DockerBuilder
+  ├── DockerPushService
+  ├── StatefulWaitEngine
+  │   ├── SSMDeployService
+  │   ├── UniversalContainerReadinessEngine
+  │   └── HealthNegotiationEngine
+  ├── UniversalNginxGenerator
+  ├── ConfigurationConsumptionVerifier
+  │   ├── FrameworkConsumerRegistry
+  │   │   ├── DjangoRuntimeConsumer
+  │   │   ├── SpringRuntimeConsumer
+  │   │   ├── LaravelRuntimeConsumer
+  │   │   └── FallbackRuntimeConfigurationConsumer
+  │   └── SSMDeployService
+  └── DeploymentLogService
+
+================================================================================
+21. CURRENT LIMITATIONS
+================================================================================
+
+- Host Level Port Sharing: Running multiple instances of the same service on a single EC2 host
+  requires dynamic port mappings, managed by PortAllocator.
+- Distroless Introspection: Fallback environment inspection may fail on containers
+  lacking `env` or `printenv` binaries.
+
+================================================================================
+22. FUTURE ROADMAP
+================================================================================
+
+- Kubernetes target engine: Orchestrate deployments via Helm charts on AWS EKS.
+- BYOC (Bring Your Own Cloud): Dynamic integration with Google Cloud Run and Azure Container Apps.
+- AI Analyzer: Enhance static code analysis with deep learning models to predict
+  runtime dependencies and configurations.
+================================================================================

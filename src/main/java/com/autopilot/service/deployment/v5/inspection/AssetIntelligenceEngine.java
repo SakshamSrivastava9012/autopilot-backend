@@ -101,9 +101,16 @@ public class AssetIntelligenceEngine {
                 || path.contains("_next/");
     }
 
-    @lombok.Value
     public static class AssetIntelligenceResult {
-        List<AssetManifestV5> manifests;
-        InspectionReports.AssetDiscoveryReport report;
+        private final List<AssetManifestV5> manifests;
+        private final InspectionReports.AssetDiscoveryReport report;
+
+        public AssetIntelligenceResult(List<AssetManifestV5> manifests, InspectionReports.AssetDiscoveryReport report) {
+            this.manifests = manifests;
+            this.report = report;
+        }
+
+        public List<AssetManifestV5> getManifests() { return manifests; }
+        public InspectionReports.AssetDiscoveryReport getReport() { return report; }
     }
 }

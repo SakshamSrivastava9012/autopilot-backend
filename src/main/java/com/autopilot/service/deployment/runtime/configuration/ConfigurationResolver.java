@@ -9,9 +9,9 @@ public class ConfigurationResolver {
 
     public ConfigurationContract resolve(String style, Map<String, String> rawVars) {
         System.out.println("🔧 Resolving Configuration exactly to style: " + style);
-        
+
         Map<String, String> resolved = new HashMap<>();
-        
+
         if ("SPRING_DATASOURCE".equals(style)) {
             if (rawVars.containsKey("SPRING_DATASOURCE_URL")) {
                 resolved.put("SPRING_DATASOURCE_URL", rawVars.get("SPRING_DATASOURCE_URL"));
@@ -26,7 +26,7 @@ public class ConfigurationResolver {
         } else {
             resolved.putAll(rawVars); // Generic fallback
         }
-        
+
         return ConfigurationContract.builder()
                 .configurationStyle(style)
                 .resolvedVariables(resolved)

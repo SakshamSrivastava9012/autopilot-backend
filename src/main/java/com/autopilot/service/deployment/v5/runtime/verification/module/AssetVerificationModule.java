@@ -50,9 +50,9 @@ public class AssetVerificationModule implements VerificationModule {
                 }
 
                 if (req.isFailed() || (req.getStatus() != null && req.getStatus() >= 400)) {
-                    String errorDetail = "Asset failure: " + url + 
-                            " (Status: " + (req.getStatus() != null ? req.getStatus() : "Failed") + 
-                            ", Type: " + req.getResourceType() + 
+                    String errorDetail = "Asset failure: " + url +
+                            " (Status: " + (req.getStatus() != null ? req.getStatus() : "Failed") +
+                            ", Type: " + req.getResourceType() +
                             ", Msg: " + req.getFailureMessage() + ")";
 
                     // Rule 2: Critical runtime assets (critical local JS/CSS)
@@ -60,12 +60,12 @@ public class AssetVerificationModule implements VerificationModule {
                         criticalAssetFailure = true;
                         findings.add("CRITICAL_ASSET_FAILURE: " + errorDetail);
                         System.err.println("❌ Critical runtime asset failed: " + url);
-                    } 
+                    }
                     // Rule 3: Third-party CDN failures
                     else if (!verificationHelper.isLocalAsset(url, accessUrl)) {
                         warnings.add("CDN_ASSET_FAILURE (WARNING): " + errorDetail);
                         System.out.println("⚠️ CDN asset failed: " + url);
-                    } 
+                    }
                     // Rule 4: Optional local assets (images, fonts, favicon, etc.)
                     else {
                         warnings.add("OPTIONAL_ASSET_FAILURE (WARNING): " + errorDetail);
@@ -78,7 +78,7 @@ public class AssetVerificationModule implements VerificationModule {
         boolean passed = !criticalAssetFailure;
         VerificationSeverity finalSeverity = criticalAssetFailure ? VerificationSeverity.CRITICAL : VerificationSeverity.WARNING;
 
-        String summary = passed 
+        String summary = passed
                 ? "All critical runtime assets loaded successfully."
                 : "Asset verification failed due to missing critical CSS/JS bundles.";
 

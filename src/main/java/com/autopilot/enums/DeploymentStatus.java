@@ -18,6 +18,8 @@ public enum DeploymentStatus {
 
     PROVISIONING_INFRA,
 
+    VALIDATING,
+
     INFRA_CREATED,
 
     DEPLOYING,

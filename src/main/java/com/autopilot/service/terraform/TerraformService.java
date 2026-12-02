@@ -132,7 +132,7 @@ public class TerraformService {
         pb.redirectErrorStream(true);
 
         Map<String, String> env = pb.environment();
-        
+
         // 🛑 CRITICAL PREVENTION OF `/tmp` TMPFS QUOTA EXHAUSTION
         // By using a global terraform plugin cache, we download the 350MB+ Hashicorp plugins exactly once
         // and magically symlink them into every isolated /tmp/autopilot-terraform/<uuid> workspace directory.
@@ -141,9 +141,9 @@ public class TerraformService {
             Files.createDirectories(pluginCache);
         }
         env.put("TF_PLUGIN_CACHE_DIR", pluginCache.toString());
-        
+
         // Removed hardcoded /home/saksham/.terraformrc to fix 'Warning: Unable to open CLI configuration file'
-        
+
         Process p = pb.start();
 
         BufferedReader r =

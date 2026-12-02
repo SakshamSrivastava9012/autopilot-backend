@@ -3,28 +3,50 @@ package com.autopilot.service.log;
 import com.autopilot.entity.DeploymentLog;
 import com.autopilot.repository.DeploymentLogRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Centralized logging service for the deployment pipeline.
- * <p>
- * Every log entry is:
- *   1. Persisted to the deployment_logs table (for history / initial SSE catch-up).
- *   2. Published to a Redis pub/sub channel so SSE subscribers get real-time updates.
  */
-@Slf4j
 @Service
-@RequiredArgsConstructor
 public class DeploymentLogService {
+
+    private static final Logger log = LoggerFactory.getLogger(DeploymentLogService.class);
 
     private final DeploymentLogRepository logRepository;
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
+    private final Map<String, List<Consumer<String>>> localListeners = new ConcurrentHashMap<>();
+
+    public DeploymentLogService(DeploymentLogRepository logRepository, StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
+        this.logRepository = logRepository;
+        this.redisTemplate = redisTemplate;
+        this.objectMapper = objectMapper;
+    }
+
+    public void addListener(String deploymentId, Consumer<String> listener) {
+        localListeners.computeIfAbsent(deploymentId, k -> new CopyOnWriteArrayList<>()).add(listener);
+    }
+
+    public void removeListener(String deploymentId, Consumer<String> listener) {
+        List<Consumer<String>> list = localListeners.get(deploymentId);
+        if (list != null) {
+            list.remove(listener);
+            if (list.isEmpty()) {
+                localListeners.remove(deploymentId);
+            }
+        }
+    }
+
 
     /**
      * Redis pub/sub channel prefix. Full channel = prefix + deploymentId.
@@ -54,7 +76,16 @@ public class DeploymentLogService {
      */
     public void complete(String deploymentId) {
         publishToRedis(deploymentId, "__COMPLETE__");
+        List<Consumer<String>> listeners = localListeners.get(deploymentId);
+        if (listeners != null && !listeners.isEmpty()) {
+            for (Consumer<String> l : listeners) {
+                try {
+                    l.accept("__COMPLETE__");
+                } catch (Exception ignored) {}
+            }
+        }
     }
+
 
     // ───────────────────────────── read ───────────────────────────────
 
@@ -82,18 +113,28 @@ public class DeploymentLogService {
 
     private void writeLog(String deploymentId, String stage, String level, String message) {
         String sanitizedMessage = sanitizeMessage(message);
-        
+
         // 1. Persist to DB
         DeploymentLog entry = new DeploymentLog(deploymentId, stage, level, sanitizedMessage);
         logRepository.save(entry);
 
-        // 2. Publish JSON payload to Redis pub/sub
+        // 2. Publish JSON payload to Redis pub/sub and in-memory listeners
         try {
             String json = objectMapper.writeValueAsString(entry);
             publishToRedis(deploymentId, json);
+
+            List<Consumer<String>> listeners = localListeners.get(deploymentId);
+            if (listeners != null && !listeners.isEmpty()) {
+                for (Consumer<String> l : listeners) {
+                    try {
+                        l.accept(json);
+                    } catch (Exception ignored) {}
+                }
+            }
         } catch (Exception e) {
-            log.error("Failed to publish log to Redis for deployment {}: {}", deploymentId, e.getMessage());
+            log.error("Failed to publish log for deployment {}: {}", deploymentId, e.getMessage());
         }
+
 
         // 3. Also log to server console for ops visibility
         log.info("[{}] [{}] [{}] {}", deploymentId, stage, level, sanitizedMessage);

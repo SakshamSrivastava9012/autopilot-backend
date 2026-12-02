@@ -52,18 +52,74 @@ public class DependencyIntelligenceEngine {
         return results;
     }
 
-    @lombok.Value
-    @lombok.Builder
     public static class DependencyIntelligence {
-        String type;
-        String name;
-        String connectionHint;
-        EndpointClassification endpointClassification;
-        boolean isDevelopmentEndpoint;
-        boolean isProductionEndpoint;
-        String detectedProvider;
-        String detectedVersion;
-        double confidence;
-        String source;
+        private final String type;
+        private final String name;
+        private final String connectionHint;
+        private final EndpointClassification endpointClassification;
+        private final boolean isDevelopmentEndpoint;
+        private final boolean isProductionEndpoint;
+        private final String detectedProvider;
+        private final String detectedVersion;
+        private final double confidence;
+        private final String source;
+
+        public DependencyIntelligence(String type, String name, String connectionHint,
+                                      EndpointClassification endpointClassification, boolean isDevelopmentEndpoint,
+                                      boolean isProductionEndpoint, String detectedProvider, String detectedVersion,
+                                      double confidence, String source) {
+            this.type = type;
+            this.name = name;
+            this.connectionHint = connectionHint;
+            this.endpointClassification = endpointClassification;
+            this.isDevelopmentEndpoint = isDevelopmentEndpoint;
+            this.isProductionEndpoint = isProductionEndpoint;
+            this.detectedProvider = detectedProvider;
+            this.detectedVersion = detectedVersion;
+            this.confidence = confidence;
+            this.source = source;
+        }
+
+        public String getType() { return type; }
+        public String getName() { return name; }
+        public String getConnectionHint() { return connectionHint; }
+        public EndpointClassification getEndpointClassification() { return endpointClassification; }
+        public boolean isDevelopmentEndpoint() { return isDevelopmentEndpoint; }
+        public boolean isProductionEndpoint() { return isProductionEndpoint; }
+        public String getDetectedProvider() { return detectedProvider; }
+        public String getDetectedVersion() { return detectedVersion; }
+        public double getConfidence() { return confidence; }
+        public String getSource() { return source; }
+
+        public static Builder builder() { return new Builder(); }
+
+        public static class Builder {
+            private String type;
+            private String name;
+            private String connectionHint;
+            private EndpointClassification endpointClassification;
+            private boolean isDevelopmentEndpoint;
+            private boolean isProductionEndpoint;
+            private String detectedProvider;
+            private String detectedVersion;
+            private double confidence;
+            private String source;
+
+            public Builder type(String type) { this.type = type; return this; }
+            public Builder name(String name) { this.name = name; return this; }
+            public Builder connectionHint(String connectionHint) { this.connectionHint = connectionHint; return this; }
+            public Builder endpointClassification(EndpointClassification endpointClassification) { this.endpointClassification = endpointClassification; return this; }
+            public Builder isDevelopmentEndpoint(boolean isDevelopmentEndpoint) { this.isDevelopmentEndpoint = isDevelopmentEndpoint; return this; }
+            public Builder isProductionEndpoint(boolean isProductionEndpoint) { this.isProductionEndpoint = isProductionEndpoint; return this; }
+            public Builder detectedProvider(String detectedProvider) { this.detectedProvider = detectedProvider; return this; }
+            public Builder detectedVersion(String detectedVersion) { this.detectedVersion = detectedVersion; return this; }
+            public Builder confidence(double confidence) { this.confidence = confidence; return this; }
+            public Builder source(String source) { this.source = source; return this; }
+
+            public DependencyIntelligence build() {
+                return new DependencyIntelligence(type, name, connectionHint, endpointClassification,
+                        isDevelopmentEndpoint, isProductionEndpoint, detectedProvider, detectedVersion, confidence, source);
+            }
+        }
     }
 }

@@ -21,7 +21,7 @@ public class GoPlugin implements FrameworkPlugin {
                 service.setStrategyUsed("TEMPLATE");
                 service.setRuntimeVersion("1.22");
                 service.setConfidence(85);
-                
+
                 String name = deriveServiceName(file, "go-service");
                 service.setName(name);
 

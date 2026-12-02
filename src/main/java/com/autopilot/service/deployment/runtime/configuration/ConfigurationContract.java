@@ -15,7 +15,7 @@ public class ConfigurationContract {
     private Map<String, String> resolvedVariables;
     private Set<String> conflictingVariables;
     private Set<String> missingVariables;
-    
+
     private String provider;
     private int confidence;
     private List<String> sourceFiles;

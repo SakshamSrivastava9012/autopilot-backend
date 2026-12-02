@@ -13,14 +13,14 @@ public class StellarDockerService {
     public String generateDockerfile(ServiceConfig service) {
         String prompt = String.format("""
                 You are a senior DevOps engineer. Generate a production-ready, highly optimized Dockerfile for a %s application.
-                
+
                 PROJECT DETAILS:
                 - Framework: %s
                 - Language: %s
                 - Build Command: %s
                 - Start Command: %s
                 - Port: %d
-                
+
                 DOCKERFILE RULES:
                 1. Use a standard lightweight base image (e.g., node:20-slim, eclipse-temurin:21-jre-alpine, python:3.10-slim).
                 2. Set WORKDIR to /app.

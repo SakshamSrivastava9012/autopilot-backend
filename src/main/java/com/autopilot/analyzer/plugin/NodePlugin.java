@@ -20,16 +20,16 @@ public class NodePlugin implements FrameworkPlugin {
                 service.setLanguage("javascript");
                 service.setStrategyUsed("TEMPLATE");
                 service.setRuntimeVersion("20");
-                
+
                 Path parent = Path.of(file).getParent();
                 String pathStr = parent == null ? "." : parent.toString();
                 service.setPath(pathStr);
-                
+
                 String name = deriveServiceName(file, "node-service");
                 service.setName(name);
                 service.setPort(3000);
                 service.setDockerfileExists(files.contains(pathStr + "/Dockerfile") || files.contains("Dockerfile"));
-                
+
                 try {
                     String content = Files.readString(Path.of(file));
                     if (content.contains("\"next\"")) {
@@ -39,7 +39,7 @@ public class NodePlugin implements FrameworkPlugin {
                     } else if (content.contains("\"react-scripts\"") || content.contains("\"vite\"") || content.contains("\"react\"")) {
                         service.setFramework("react");
                         service.setBuildCommand("npm run build");
-                        service.setStartCommand("npx serve -s build -l 3000"); 
+                        service.setStartCommand("npx serve -s build -l 3000");
                     } else if (content.contains("\"@angular/core\"") || files.stream().anyMatch(f -> f.endsWith("angular.json") && f.startsWith(pathStr))) {
                         service.setFramework("angular");
                         service.setBuildCommand("npm run build");

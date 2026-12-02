@@ -10,7 +10,7 @@ public class ConfigurationStyleDetector {
 
     public String detectStyle(Map<String, String> repositoryMetadata) {
         System.out.println("🔍 Detecting Configuration Style...");
-        
+
         if (repositoryMetadata.containsKey("SPRING_BOOT")) {
             System.out.println("  -> Detected Spring Boot application.yml / application.properties");
             return "SPRING_DATASOURCE";
@@ -18,7 +18,7 @@ public class ConfigurationStyleDetector {
             System.out.println("  -> Detected Prisma schema.prisma");
             return "DATABASE_URL_ONLY";
         }
-        
+
         return "GENERIC_ENV";
     }
 

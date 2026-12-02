@@ -8,7 +8,7 @@ public class DependencyFallbackEngine {
     public DependencyReports.FallbackReport attemptFallback(DependencyDescriptor descriptor, String failedProvider) {
         System.out.println("⚠️ Dependency Failed: " + descriptor.getName() + " on " + failedProvider);
         System.out.println("  -> Attempting Fallback to DOCKER_RUNTIME...");
-        
+
         return DependencyReports.FallbackReport.builder()
                 .dependencyName(descriptor.getName())
                 .fallbackTriggered(true)

@@ -48,7 +48,7 @@ public class UniversalVerificationHelper {
     public boolean isRepositoryFile(String url) {
         if (url == null) return false;
         String path = url.toLowerCase();
-        
+
         // Match standard repository and build artifacts
         return path.endsWith("/package.json") ||
                path.endsWith("/package-lock.json") ||
@@ -72,11 +72,11 @@ public class UniversalVerificationHelper {
         try {
             URI resourceUri = URI.create(url);
             URI appUri = URI.create(accessUrl);
-            
+
             // If host matches, it's local
             String resourceHost = resourceUri.getHost();
             String appHost = appUri.getHost();
-            
+
             if (resourceHost != null && resourceHost.equalsIgnoreCase(appHost)) {
                 return true;
             }
@@ -89,10 +89,10 @@ public class UniversalVerificationHelper {
         // Critical assets are local scripts or stylesheets that are not prefetch,
         // and are required for core page loading.
         if (req == null) return false;
-        
+
         String type = req.getResourceType();
         if (type == null) return false;
-        
+
         boolean isCssOrJs = "script".equalsIgnoreCase(type) || "stylesheet".equalsIgnoreCase(type);
         if (!isCssOrJs) return false;
 

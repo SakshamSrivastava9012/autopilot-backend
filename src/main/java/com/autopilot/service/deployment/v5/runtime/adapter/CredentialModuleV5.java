@@ -99,8 +99,8 @@ public class CredentialModuleV5 implements RuntimeModule {
                 String framework = "SPRING_BOOT";
                 if (ctx.getDeploymentManifest() != null && ctx.getDeploymentManifest().getServices() != null && !ctx.getDeploymentManifest().getServices().isEmpty()) {
                     var svc = ctx.getDeploymentManifest().getServices().get(0);
-                    if (svc.getFramework() != null) {
-                        framework = svc.getFramework();
+                    if (svc.getRuntimeExecutionContract() != null && svc.getRuntimeExecutionContract().getFramework() != null) {
+                        framework = svc.getRuntimeExecutionContract().getFramework();
                     }
                 }
 

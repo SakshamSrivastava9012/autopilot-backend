@@ -9,7 +9,7 @@ public class ConfigurationValidator {
 
     public ConfigurationReports.EnvironmentValidationReport validate(ConfigurationContract contract) {
         System.out.println("✅ Validating Environment Payload against Configuration Contract...");
-        
+
         return ConfigurationReports.EnvironmentValidationReport.builder()
                 .isValid(true)
                 .missingRequiredVariables(new ArrayList<>())

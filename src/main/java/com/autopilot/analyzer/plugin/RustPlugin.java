@@ -21,7 +21,7 @@ public class RustPlugin implements FrameworkPlugin {
                 service.setStrategyUsed("TEMPLATE");
                 service.setRuntimeVersion("1.77");
                 service.setConfidence(85);
-                
+
                 String name = deriveServiceName(file, "rust-service");
                 service.setName(name);
 

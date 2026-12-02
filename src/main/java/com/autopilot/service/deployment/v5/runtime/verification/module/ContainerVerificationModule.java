@@ -34,7 +34,7 @@ public class ContainerVerificationModule implements VerificationModule {
 
         if (diag.getNavigationError() != null) {
             String errorMsg = diag.getNavigationError().toLowerCase();
-            if (errorMsg.contains("refused") || 
+            if (errorMsg.contains("refused") ||
                 errorMsg.contains("address") ||
                 errorMsg.contains("timeout") ||
                 errorMsg.contains("aborted") ||
@@ -49,7 +49,7 @@ public class ContainerVerificationModule implements VerificationModule {
         metrics.put("exitCode", passed ? 0 : 137);
         metrics.put("oomKilled", !passed);
 
-        String summary = passed 
+        String summary = passed
                 ? "Container running cleanly and responding to HTTP requests."
                 : "Container validation failed: Endpoint is unreachable.";
 

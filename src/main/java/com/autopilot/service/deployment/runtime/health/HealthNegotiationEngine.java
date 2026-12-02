@@ -9,10 +9,10 @@ public class HealthNegotiationEngine {
 
     public HealthReports.HealthNegotiationReport negotiate(RuntimeHealthContract baseContract, Map<String, Object> runtimeContext) {
         System.out.println("🤝 Negotiating Health Strategies...");
-        
+
         String negotiatedStrategy = "HTTP_200"; // fallback
         String rationale = "Generic fallback applied. No specific framework detected.";
-        
+
         if (runtimeContext != null) {
             if (runtimeContext.containsKey("DOCKER_HEALTHCHECK")) {
                 negotiatedStrategy = "DOCKER_HEALTHCHECK";
@@ -37,7 +37,7 @@ public class HealthNegotiationEngine {
                 rationale = "No network endpoints discovered. Verifying main process is alive.";
             }
         }
-        
+
         return HealthReports.HealthNegotiationReport.builder()
                 .expectedStrategy(baseContract != null ? baseContract.getHealthStrategy() : "UNKNOWN")
                 .negotiatedStrategy(negotiatedStrategy)

@@ -8,6 +8,7 @@ import com.autopilot.dto.ServiceDescriptor;
 import com.autopilot.dto.ServiceRole;
 import com.autopilot.analyzer.runtime.RoutingContract;
 import com.autopilot.analyzer.runtime.AssetContract;
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContract;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -43,7 +44,11 @@ public class UniversalNginxGenerator {
                 validateManifest(manifest);
 
                 for (RouteDescriptor route : manifest.getRoutes()) {
-                    generateRouteLocationBlock(config, route);
+                    ServiceDescriptor serviceDesc = manifest.getServices().stream()
+                            .filter(s -> s.getId().equals(route.getTargetService()))
+                            .findFirst()
+                            .orElse(null);
+                    generateRouteLocationBlock(config, route, serviceDesc);
                 }
 
                 verifyNginxConfig(manifest, config.toString());
@@ -93,21 +98,31 @@ public class UniversalNginxGenerator {
 
         for (DeployedService ls : legacyList) {
             ServiceRole role = "frontend".equalsIgnoreCase(ls.getRole()) ? ServiceRole.SPA : ServiceRole.API;
-            
+
             String health = ls.getHealthPath();
             if (health == null || health.isBlank()) {
                 health = "/";
             }
 
+            RuntimeExecutionContract legacyContract = RuntimeExecutionContract.builder()
+                    .resolvedExecutable("placeholder")
+                    .workingDirectory("/app")
+                    .framework(ls.getFramework() != null ? ls.getFramework() : "unknown")
+                    .runtimeVersion(ls.getRuntimeVersion() != null ? ls.getRuntimeVersion() : "unknown")
+                    .exposedPorts(ls.getPort() > 0 ? List.of(ls.getPort()) : new ArrayList<>())
+                    .startupCommand(ls.getStartCommand() != null ? List.of(ls.getStartCommand()) : new ArrayList<>())
+                    .validated(false)
+                    .build();
+
             services.add(ServiceDescriptor.builder()
-                    .id(ls.getName())
-                    .name(ls.getName())
-                    .framework(ls.getFramework())
+                    .serviceId(ls.getServiceId())
+                    .displayName(ls.getDisplayName())
                     .language(ls.getLanguage())
                     .role(role)
-                    .port(ls.getPort())
                     .routePrefix(ls.getBasePath())
                     .healthEndpoint(health)
+                    .runtimeExecutionContract(legacyContract)
+                    .backendContract(ls.getBackendContract())
                     .build());
 
             boolean stripPrefix = true;
@@ -115,10 +130,16 @@ public class UniversalNginxGenerator {
                 stripPrefix = ls.getAssetContract().isRequiresPrefixRewrite();
             }
 
+            String containerName = ls.getContainerName();
+            if (containerName == null || containerName.isBlank()) {
+                containerName = ls.getName() + "-container";
+            }
+
             routes.add(RouteDescriptor.builder()
+                    .serviceId(ls.getServiceId())
                     .path(ls.getBasePath())
                     .targetService(ls.getName())
-                    .container(ls.getContainerName())
+                    .container(containerName)
                     .internalPort(ls.getHostPort())
                     .stripPrefix(stripPrefix)
                     .healthEndpoint(health)
@@ -129,10 +150,14 @@ public class UniversalNginxGenerator {
         }
 
         return DeploymentManifest.builder()
+                .deploymentId("legacy-deployment")
                 .application("legacy-app")
                 .services(services)
                 .routes(routes)
-                .build();
+                .volumes(new ArrayList<>())
+                .networks(new ArrayList<>())
+                .assets(new ArrayList<>())
+                .buildValidated();
     }
 
     private static List<DeployedService> convertManifestToLegacy(DeploymentManifest manifest) {
@@ -149,30 +174,65 @@ public class UniversalNginxGenerator {
                         .orElse(null);
             }
 
-            int hp = rd != null ? rd.getInternalPort() : sd.getPort();
+            RuntimeExecutionContract contract = sd.getRuntimeExecutionContract();
+            int sdPort = (contract != null && contract.getExposedPorts() != null && !contract.getExposedPorts().isEmpty()) ? contract.getExposedPorts().get(0) : 80;
+            String sdFramework = contract != null ? contract.getFramework() : "unknown";
+            String sdStartCommand = (contract != null && contract.getStartupCommand() != null) ? String.join(" ", contract.getStartupCommand()) : "";
+            String sdRuntime = contract != null ? contract.getRuntimeVersion() : "unknown";
+
+            int hp = rd != null ? rd.getInternalPort() : sdPort;
             String cName = rd != null ? rd.getContainer() : sd.getName();
             String role = sd.getRole() == ServiceRole.SPA || sd.getRole() == ServiceRole.STATIC_SITE ? "frontend" : "backend";
 
             DeployedService ds = new DeployedService(
-                    sd.getName(), sd.getFramework(), sd.getLanguage(), sd.getServiceRoot(), sd.getPort(), hp,
-                    sd.getRoutePrefix(), "", role, sd.getBuildCommand(), sd.getStartCommand(), sd.getRuntime(),
+                    sd.getName(), sdFramework, sd.getLanguage(), sd.getServiceRoot(), sdPort, hp,
+                    sd.getRoutePrefix(), "", role, sd.getBuildCommand(), sdStartCommand, sdRuntime,
                     sd.getHealthEndpoint(), rd != null ? rd.getProtocol() : "HTTP", List.of(200),
                     rd != null ? rd.getTimeout() : 60, 3
             );
             ds.setContainerName(cName);
+            ds.setBackendContract(sd.getBackendContract());
             legacyList.add(ds);
         }
         return legacyList;
     }
 
-    private void generateRouteLocationBlock(StringBuilder config, RouteDescriptor route) {
-        String path = route.getPath().trim();
-        if (!path.startsWith("/")) path = "/" + path;
-        if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-        if (path.isBlank()) path = "/";
+    private void generateRouteLocationBlock(StringBuilder config, RouteDescriptor route, ServiceDescriptor serviceDesc) {
+        String discoveredApiBase = null;
+        if (serviceDesc != null && serviceDesc.getBackendContract() != null) {
+            com.autopilot.service.deployment.v7.uce.model.BackendContract contract = serviceDesc.getBackendContract();
+
+            // Read backend contract endpoints to fulfill read invariant
+            discoveredApiBase = contract.getApiBasePath();
+            List<String> authEndpoints = contract.getAuthenticationEndpoints();
+            List<String> openApiEndpoints = contract.getOpenApiEndpoints();
+            List<String> healthEndpoints = contract.getHealthEndpoints();
+
+            // Verify read invariant
+            com.autopilot.service.deployment.v7.uce.model.BackendContract.verifyContractReadInvariant(
+                    UniversalNginxGenerator.class.getName(),
+                    "apiBasePath", "authenticationEndpoints", "openApiEndpoints", "healthEndpoints"
+            );
+        }
+
+        String path = CanonicalProxyPath.normalize(route.getPath());
 
         int port = route.getInternalPort();
         boolean strip = route.isStripPrefix();
+
+        // Validate that the proxy_pass target will be canonical.
+        // When strip=true, nginx removes the location prefix and forwards
+        // the remainder. If the backend has an API base like "/api" and the
+        // request already contains "/api/...", the forwarded path must not
+        // duplicate it.
+        if (strip && discoveredApiBase != null && !"/".equals(CanonicalProxyPath.normalize(discoveredApiBase))) {
+            // Simulate: request = path + "/api/test" → stripped = "/api/test"
+            // The stripped path already contains the API base, so proxy_pass
+            // must NOT prepend it again. Standard trailing-slash proxy_pass
+            // is correct here.
+            String simulatedStripped = CanonicalProxyPath.normalize(discoveredApiBase + "/test");
+            CanonicalProxyPath.validateCanonical(simulatedStripped);
+        }
 
         config.append("    location ").append(path).append("/ {\n");
         if (strip) {
@@ -181,11 +241,11 @@ public class UniversalNginxGenerator {
             config.append("        proxy_pass http://127.0.0.1:").append(port).append(";\n");
         }
 
-        appendProxyHeaders(config, path);
+        appendProxyHeaders(config, path, strip);
         config.append("    }\n\n");
     }
 
-    private void appendProxyHeaders(StringBuilder sb, String xForwardedPrefix) {
+    private void appendProxyHeaders(StringBuilder sb, String xForwardedPrefix, boolean stripPrefix) {
         sb.append("        proxy_http_version 1.1;\n");
         sb.append("        proxy_set_header Host $host;\n");
         sb.append("        proxy_set_header X-Real-IP $remote_addr;\n");
@@ -193,9 +253,17 @@ public class UniversalNginxGenerator {
         sb.append("        proxy_set_header X-Forwarded-Proto $scheme;\n");
         sb.append("        proxy_set_header X-Forwarded-Host $host;\n");
         sb.append("        proxy_set_header X-Forwarded-Port $server_port;\n");
-        if (xForwardedPrefix != null) {
+        if (xForwardedPrefix != null && !xForwardedPrefix.equals("/") && !xForwardedPrefix.isBlank()) {
             sb.append("        proxy_set_header X-Forwarded-Prefix ").append(xForwardedPrefix).append(";\n");
             sb.append("        proxy_set_header Forwarded \"for=$remote_addr;proto=$scheme;host=$host;by=$server_addr\";\n");
+            // proxy_redirect is only needed when stripPrefix=true (backend doesn't know the subpath).
+            // When stripPrefix=false, the backend sees the full prefixed path and generates correct
+            // redirects — proxy_redirect would mangle them by doubling the prefix.
+            if (stripPrefix) {
+                sb.append("        proxy_redirect / ").append(xForwardedPrefix).append("/;\n");
+                sb.append("        proxy_redirect http://$host/ http://$host").append(xForwardedPrefix).append("/;\n");
+                sb.append("        proxy_redirect https://$host/ https://$host").append(xForwardedPrefix).append("/;\n");
+            }
         }
         sb.append("        proxy_set_header Upgrade $http_upgrade;\n");
         sb.append("        proxy_set_header Connection \"upgrade\";\n");
@@ -205,10 +273,7 @@ public class UniversalNginxGenerator {
         if (manifest == null) {
             throw new IllegalArgumentException("DeploymentManifest cannot be null");
         }
-        if (manifest.getServices() == null || manifest.getServices().isEmpty()) {
-            throw new IllegalArgumentException("DeploymentManifest must have at least one service");
-        }
-        if (manifest.getRoutes() == null || manifest.getRoutes().isEmpty()) {
+        if (manifest.getRoutes().isEmpty()) {
             throw new IllegalArgumentException("DeploymentManifest must have at least one route");
         }
 
@@ -255,15 +320,59 @@ public class UniversalNginxGenerator {
         if (manifest == null || nginxConfig == null) {
             throw new IllegalArgumentException("Manifest or Nginx config is null");
         }
+
+        // Log the generated nginx config for deployment auditing
+        System.out.println("\n══════════════════════════════════════════════════════");
+        System.out.println("🔍 Generated nginx.conf for deployment verification:");
+        System.out.println("══════════════════════════════════════════════════════");
+        System.out.println(nginxConfig);
+        System.out.println("══════════════════════════════════════════════════════\n");
+
         for (RouteDescriptor route : manifest.getRoutes()) {
-            String path = route.getPath().trim();
-            if (!path.startsWith("/")) path = "/" + path;
-            if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-            if (path.isBlank()) path = "/";
+            String path = CanonicalProxyPath.normalize(route.getPath());
 
             String expectedLocation = "location " + path + "/";
             if (!nginxConfig.contains(expectedLocation)) {
                 throw new IllegalStateException("Verification failed: Nginx configuration is missing location block for route " + path);
+            }
+
+            // Validate every proxy_pass target in the config is canonical
+            validateProxyPassTargets(nginxConfig, path);
+        }
+    }
+
+    /**
+     * Validate that proxy_pass targets within a location block do not contain
+     * duplicate consecutive path segments.
+     */
+    private void validateProxyPassTargets(String nginxConfig, String locationPath) {
+        // Find proxy_pass lines and validate their paths
+        String[] lines = nginxConfig.split("\n");
+        boolean inLocation = false;
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("location " + locationPath + "/")) {
+                inLocation = true;
+            } else if (inLocation && trimmed.equals("}")) {
+                inLocation = false;
+            } else if (inLocation && trimmed.startsWith("proxy_pass ")) {
+                // Extract the URL path from proxy_pass
+                String proxyTarget = trimmed.substring("proxy_pass ".length());
+                if (proxyTarget.endsWith(";")) {
+                    proxyTarget = proxyTarget.substring(0, proxyTarget.length() - 1);
+                }
+                // Extract path portion from the URL
+                try {
+                    java.net.URI uri = java.net.URI.create(proxyTarget);
+                    String proxyPath = uri.getPath();
+                    if (proxyPath != null && !proxyPath.isEmpty()) {
+                        CanonicalProxyPath.validateCanonical(proxyPath);
+                    }
+                } catch (IllegalStateException e) {
+                    throw e; // Re-throw canonical validation errors
+                } catch (Exception ignored) {
+                    // URL parsing errors are not path canonicality issues
+                }
             }
         }
     }

@@ -36,16 +36,48 @@ public class DependencyProvisioner {
             Consumer<String> progressLog
     ) {
         System.out.println("🚀 Provisioning Dependency: " + descriptor.getName() + " via " + negotiatedProvider);
-        
+
         List<String> preDeployCommands = new ArrayList<>();
-        
+
         if ("EXISTING_EXTERNAL".equalsIgnoreCase(negotiatedProvider)) {
             CredentialContract contract = CredentialContract.parseUri(descriptor.getConnectionUri(), descriptor.getType());
             return new ProvisionResult(contract, preDeployCommands);
         }
 
         String dbType = descriptor.getType().toLowerCase();
-        
+
+        if ("LOCAL_VOLUME".equalsIgnoreCase(negotiatedProvider) || "sqlite".equalsIgnoreCase(negotiatedProvider) || "sqlite".equalsIgnoreCase(dbType)) {
+            String path = descriptor.getConnectionUri();
+            if (path == null || path.isBlank()) {
+                path = "data/database.sqlite";
+            }
+            // Strip scheme if present
+            String cleanPath = path.replace("sqlite:///", "").replace("sqlite://", "").replace("jdbc:sqlite:", "");
+
+            String mountPath = "/app/data";
+            if (cleanPath.contains("/")) {
+                int lastSlash = cleanPath.lastIndexOf('/');
+                mountPath = "/app/" + cleanPath.substring(0, lastSlash);
+            }
+
+            String volumeName = "deployrix-db-" + deploymentId;
+
+            CredentialContract contract = CredentialContract.builder()
+                    .provider("SQLITE")
+                    .host("localhost")
+                    .port(-1)
+                    .username("")
+                    .password("")
+                    .database(cleanPath)
+                    .ssl(false)
+                    .uri("sqlite:///" + mountPath + "/" + (cleanPath.contains("/") ? cleanPath.substring(cleanPath.lastIndexOf('/') + 1) : cleanPath))
+                    .ownership("LOCAL_VOLUME")
+                    .generatedBy("Local Volume")
+                    .build();
+
+            return new ProvisionResult(contract, preDeployCommands);
+        }
+
         if ("PLATFORM_MANAGED".equalsIgnoreCase(negotiatedProvider)) {
             RdsProvisioningService.RdsResult rdsResult = rdsProvisioningService.provision(
                     dbType, deploymentId, creds, region, progressLog);
@@ -116,16 +148,16 @@ public class DependencyProvisioner {
             if (doubleSlash != -1) {
                 clean = clean.substring(doubleSlash + 2);
             }
-            
+
             int slash = clean.indexOf('/');
             if (slash == -1) return defaultDb;
-            
+
             String path = clean.substring(slash + 1);
             int question = path.indexOf('?');
             if (question != -1) {
                 path = path.substring(0, question);
             }
-            
+
             String db = path.trim();
             if (db.isEmpty()) return defaultDb;
             return db;

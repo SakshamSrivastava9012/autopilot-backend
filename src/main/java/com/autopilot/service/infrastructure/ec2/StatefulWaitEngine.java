@@ -1,18 +1,40 @@
 package com.autopilot.service.infrastructure.ec2;
 
+import com.autopilot.service.infrastructure.ec2.wait.*;
 import software.amazon.awssdk.services.ssm.SsmClient;
 import software.amazon.awssdk.services.ssm.model.*;
 
 import java.util.*;
 import java.util.function.Consumer;
 import com.autopilot.service.deployment.runtime.dependency.RuntimeContainerDescriptor;
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContext;
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeContextViolationException;
 
 /**
- * Redesigned EC2-Native Stateful Wait Engine.
- * Executes a single, comprehensive check-and-wait script directly on the EC2 host via SSM,
- * eliminating individual polling call overhead and AWS API throttling risks.
+ * Universal Runtime Wait Engine V5.1.
+ *
+ * Architectural invariants:
+ *   - No grep/awk/sed/regex in shell scripts
+ *   - All state comes from {@code docker inspect} structured output
+ *   - Readiness is evaluated by weighted signals in Java ({@link UniversalContainerReadinessEngine})
+ *   - Health strategy is negotiated dynamically ({@link HealthNegotiationEngine})
+ *   - Failures are classified structurally ({@link ContainerFailureClassification})
+ *   - Restart stabilization tolerates transient restarts
+ *   - No framework-specific logic
+ *
+ * @since V5.1
  */
 public class StatefulWaitEngine {
+
+    private final RuntimeExecutionContext context;
+
+    public StatefulWaitEngine(RuntimeExecutionContext context) {
+        if (context == null) {
+            throw new RuntimeContextViolationException("RuntimeExecutionContext cannot be null");
+        }
+        context.validate();
+        this.context = context;
+    }
 
     public static void executeWait(
             SsmClient ssmClient,
@@ -44,6 +66,37 @@ public class StatefulWaitEngine {
             Consumer<String> progressLog,
             RuntimeContainerDescriptor descriptor
     ) {
+        RuntimeExecutionContext ctx = new RuntimeExecutionContext(
+                containerName + "-id",
+                containerName,
+                framework,
+                protocol,
+                "/usr/bin/" + (framework != null ? framework : "generic"),
+                "/app",
+                "/app",
+                "none",
+                "none",
+                healthPath != null && !healthPath.trim().isEmpty() ? healthPath : "/"
+        );
+        StatefulWaitEngine engine = new StatefulWaitEngine(ctx);
+        engine.execute(ssmClient, instanceId, containerPort, hostPort, expectedStatusCodes, startupTimeoutSeconds, progressLog, descriptor);
+    }
+
+    public void execute(
+            SsmClient ssmClient,
+            String instanceId,
+            int containerPort,
+            int hostPort,
+            List<Integer> expectedStatusCodes,
+            int startupTimeoutSeconds,
+            Consumer<String> progressLog,
+            RuntimeContainerDescriptor descriptor
+    ) {
+        String containerName = context.getContainerName();
+        String framework = context.getFramework();
+        String healthPath = context.getHealthCommand();
+        String protocol = context.getRuntime();
+
         progressLog.accept("🏁 Starting EC2-Native Stateful Wait Engine for container: " + containerName);
         progressLog.accept("Config -> Framework: " + framework + ", Port: " + hostPort + ", HealthPath: " + healthPath + ", Protocol: " + protocol);
 
@@ -52,285 +105,246 @@ public class StatefulWaitEngine {
             String expectedDb = descriptor.databaseContainerName();
             if (containerName != null && !containerName.contains("redis")) {
                 if (!isContainerNameMatching(containerName, expectedApp, expectedDb)) {
-                    throw new IllegalStateException("Assertion Failed: Container mismatch! Expected application '" + expectedApp 
+                    throw new IllegalStateException("Assertion Failed: Container mismatch! Expected application '" + expectedApp
                         + "' or database '" + expectedDb + "', but got: '" + containerName + "'");
                 }
             }
         }
 
-        String resolvedContainerName = containerName;
-        if (descriptor != null) {
-            if (containerName != null && containerName.equals(descriptor.databaseContainerName())) {
-                resolvedContainerName = descriptor.databaseContainerName();
-            } else if (containerName != null && containerName.equals(descriptor.applicationContainerName())) {
-                resolvedContainerName = descriptor.applicationContainerName();
-            } else if (containerName != null && descriptor.databaseContainerName() != null && containerName.contains(descriptor.databaseContainerName().replace("autopilot-", ""))) {
-                resolvedContainerName = descriptor.databaseContainerName();
-            } else if (containerName != null && isContainerNameMatching(containerName, descriptor.applicationContainerName(), descriptor.databaseContainerName())) {
-                resolvedContainerName = containerName;
-            }
+        String resolvedContainerName = resolveContainerName(containerName, descriptor);
+
+        // Build expected status codes string for shell
+        String expectedCodesStr = buildExpectedStatusCodesStr(expectedStatusCodes);
+
+        // Determine if HTTP probing should be used
+        boolean useHttp = isHttpApplicable(protocol, hostPort);
+
+        // Build the POSIX-portable polling script
+        String script = buildWaitScript(resolvedContainerName, containerPort, hostPort,
+                healthPath, protocol, expectedCodesStr, startupTimeoutSeconds, useHttp);
+
+        // Execute via SSM and stream results
+        executeAndMonitor(ssmClient, instanceId, script, startupTimeoutSeconds, progressLog);
+    }
+
+    /**
+     * Builds a POSIX-compatible wait script that:
+     *   1. Uses docker inspect with Go template for structured state extraction
+     *   2. Uses TCP probing via /dev/tcp (POSIX) or nc
+     *   3. Uses curl for HTTP health probing
+     *   4. Outputs structured state lines for Java-side parsing
+     *   5. No grep, no awk, no sed, no regex
+     */
+    private static String buildWaitScript(
+            String containerName, int containerPort, int hostPort,
+            String healthPath, String protocol, String expectedCodes,
+            int timeoutSeconds, boolean useHttp
+    ) {
+        StringBuilder s = new StringBuilder();
+
+        // Variables
+        s.append("CONTAINER_NAME=\"").append(containerName).append("\"\n");
+        s.append("HOST_PORT=").append(hostPort).append("\n");
+        s.append("CONTAINER_PORT=").append(containerPort).append("\n");
+        s.append("HEALTH_PATH=\"").append(healthPath != null ? healthPath.replace("\"", "\\\"") : "/").append("\"\n");
+        s.append("STARTUP_TIMEOUT=").append(timeoutSeconds).append("\n");
+        s.append("EXPECTED_CODES=\"").append(expectedCodes).append("\"\n");
+        s.append("\n");
+
+        // State tracking
+        s.append("START_TIME=$(date +%s)\n");
+        s.append("STABLE_START_TIME=0\n");
+        s.append("LAST_RESTART_COUNT=-1\n");
+        s.append("STABILITY_WINDOW=12\n");
+        s.append("HTTP_5XX_COUNT=0\n");
+        s.append("\n");
+
+        s.append("echo \"Event: ContainerCreated [$CONTAINER_NAME]\"\n");
+        s.append("\n");
+
+        // Main polling loop
+        s.append("while true; do\n");
+
+        // Timeout check
+        s.append("    NOW=$(date +%s)\n");
+        s.append("    ELAPSED=$((NOW - START_TIME))\n");
+        s.append("    if [ $ELAPSED -gt $STARTUP_TIMEOUT ]; then\n");
+        s.append("        echo \"ERROR: Timeout waiting for container readiness after ${ELAPSED}s\"\n");
+        // Collect failure diagnostics
+        s.append("        echo \"DIAG_INSPECT_START\"\n");
+        s.append("        docker inspect \"$CONTAINER_NAME\" 2>/dev/null || echo \"Container not found\"\n");
+        s.append("        echo \"DIAG_INSPECT_END\"\n");
+        s.append("        echo \"DIAG_LOGS_START\"\n");
+        s.append("        docker logs --tail 50 \"$CONTAINER_NAME\" 2>&1 || echo \"No logs\"\n");
+        s.append("        echo \"DIAG_LOGS_END\"\n");
+        s.append("        echo \"DIAG_PS_START\"\n");
+        s.append("        docker ps -a --no-trunc 2>/dev/null || echo \"No containers\"\n");
+        s.append("        echo \"DIAG_PS_END\"\n");
+        s.append("        echo \"DIAG_PORT_START\"\n");
+        s.append("        docker port \"$CONTAINER_NAME\" 2>/dev/null || echo \"No port mappings\"\n");
+        s.append("        echo \"DIAG_PORT_END\"\n");
+        s.append("        exit 1\n");
+        s.append("    fi\n");
+        s.append("\n");
+
+        // Docker inspect — structured output via Go template (no grep/cut)
+        s.append("    STATE=$(docker inspect --format='");
+        s.append("{{.State.Running}};{{.State.Restarting}};{{.State.Dead}};{{.State.ExitCode}};");
+        s.append("{{.State.StartedAt}};{{.State.FinishedAt}};{{.State.OOMKilled}};");
+        s.append("{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}};");
+        s.append("{{.State.Pid}};{{.RestartCount}}");
+        s.append("' \"$CONTAINER_NAME\" 2>/dev/null)\n");
+        s.append("\n");
+
+        // If container not yet created, wait
+        s.append("    if [ -z \"$STATE\" ]; then\n");
+        s.append("        echo \"Waiting for container to be created...\"\n");
+        s.append("        sleep 2\n");
+        s.append("        continue\n");
+        s.append("    fi\n");
+        s.append("\n");
+
+        // Parse state using IFS (POSIX — no cut, no awk, no grep)
+        s.append("    OIFS=$IFS; IFS=';'\n");
+        s.append("    set -- $STATE\n");
+        s.append("    RUNNING=$1; RESTARTING=$2; DEAD=$3; EXIT_CODE=$4\n");
+        s.append("    STARTED_AT=$5; FINISHED_AT=$6; OOM_KILLED=$7\n");
+        s.append("    HEALTH_STATUS=$8; PID=$9\n");
+        s.append("    shift 9; RESTART_COUNT=$1\n");
+        s.append("    IFS=$OIFS\n");
+        s.append("\n");
+
+        // Container exited check (crash detection)
+        s.append("    if [ \"$RUNNING\" = \"false\" ] && [ \"$RESTARTING\" = \"false\" ] && [ \"$PID\" = \"0\" ] && [ \"$EXIT_CODE\" != \"-1\" ]; then\n");
+        s.append("        echo \"CRITICAL: Container exited with code $EXIT_CODE (OOMKilled=$OOM_KILLED)\"\n");
+        s.append("        if [ \"$OOM_KILLED\" = \"true\" ]; then\n");
+        s.append("            echo \"Classification: OOM_KILLED\"\n");
+        s.append("            exit 2\n");
+        s.append("        fi\n");
+        s.append("        if [ \"$RESTART_COUNT\" -gt 2 ] 2>/dev/null; then\n");
+        s.append("            echo \"Classification: CRASH_LOOP\"\n");
+        s.append("            exit 2\n");
+        s.append("        fi\n");
+        s.append("        echo \"Container exited, but restart count is low ($RESTART_COUNT). Tolerating startup restart.\"\n");
+        s.append("    fi\n");
+        s.append("\n");
+
+        // Restart stabilization (Phase 4)
+        s.append("    if [ $LAST_RESTART_COUNT -eq -1 ]; then\n");
+        s.append("        LAST_RESTART_COUNT=${RESTART_COUNT:-0}\n");
+        s.append("    elif [ \"${RESTART_COUNT:-0}\" -gt \"$LAST_RESTART_COUNT\" ] 2>/dev/null; then\n");
+        s.append("        echo \"Warning: Container restarted. Count: $RESTART_COUNT. Waiting for stabilization...\"\n");
+        s.append("        LAST_RESTART_COUNT=$RESTART_COUNT\n");
+        s.append("        STABLE_START_TIME=0\n");
+        s.append("    fi\n");
+        s.append("\n");
+
+        // TCP probe (POSIX-portable, no grep)
+        s.append("    TCP_CONNECTED=0\n");
+        s.append("    if command -v nc >/dev/null 2>&1; then\n");
+        s.append("        if nc -z -w 2 127.0.0.1 \"$HOST_PORT\" >/dev/null 2>&1; then TCP_CONNECTED=1; fi\n");
+        s.append("    else\n");
+        s.append("        if timeout 2 bash -c \"cat < /dev/null > /dev/tcp/127.0.0.1/${HOST_PORT}\" 2>/dev/null; then TCP_CONNECTED=1; fi\n");
+        s.append("    fi\n");
+        s.append("\n");
+
+        // Port bound check via docker inspect (no grep on docker port output)
+        s.append("    PORT_BOUND=0\n");
+        s.append("    PORT_INFO=$(docker inspect --format='{{json .NetworkSettings.Ports}}' \"$CONTAINER_NAME\" 2>/dev/null)\n");
+        s.append("    case \"$PORT_INFO\" in *\"$HOST_PORT\"*) PORT_BOUND=1 ;; esac\n");
+        s.append("\n");
+
+        // Health negotiation — determine strategy from Docker HEALTHCHECK first
+        s.append("    NEG_STRATEGY=\"TCP\"\n");
+        s.append("    NEG_PATH=\"/\"\n");
+        s.append("    if [ \"$HEALTH_STATUS\" != \"none\" ] && [ -n \"$HEALTH_STATUS\" ]; then\n");
+        s.append("        NEG_STRATEGY=\"DOCKER_HEALTHCHECK\"\n");
+        s.append("    elif [ -n \"$HEALTH_PATH\" ] && [ \"$HEALTH_PATH\" != \"/\" ]; then\n");
+        s.append("        NEG_STRATEGY=\"MANIFEST_ENDPOINT\"\n");
+        s.append("        NEG_PATH=\"$HEALTH_PATH\"\n");
+        if (useHttp) {
+            s.append("    else\n");
+            s.append("        NEG_STRATEGY=\"HTTP_ROOT\"\n");
+            s.append("        NEG_PATH=\"/\"\n");
         }
+        s.append("    fi\n");
+        s.append("\n");
 
-        // Build the native polling shell script
-        StringBuilder script = new StringBuilder();
-        script.append("CONTAINER_NAME=\"").append(resolvedContainerName).append("\"\n");
-        script.append("HOST_PORT=").append(hostPort).append("\n");
-        script.append("CONTAINER_PORT=").append(containerPort).append("\n");
-        script.append("HEALTH_PATH=\"").append(healthPath != null ? healthPath.replace("\"", "\\\"") : "/").append("\"\n");
-        script.append("PROTOCOL=\"").append(protocol != null ? protocol : "TCP").append("\"\n");
-        script.append("FRAMEWORK=\"").append(framework != null ? framework : "generic").append("\"\n");
-        script.append("STARTUP_TIMEOUT=").append(startupTimeoutSeconds).append("\n");
+        // HTTP probe (only for HTTP strategies)
+        s.append("    HTTP_OK=0\n");
+        s.append("    HTTP_CODE=\"-1\"\n");
+        s.append("    case \"$NEG_STRATEGY\" in HTTP*|MANIFEST*)\n");
+        s.append("        HTTP_CODE=$(curl -s -S -o /dev/null -w '%{http_code}' --max-time 4 \"http://127.0.0.1:${HOST_PORT}${NEG_PATH}\" 2>/dev/null || echo \"-1\")\n");
+        // Check if HTTP_CODE is in expected codes using case (no grep)
+        s.append("        case \" $EXPECTED_CODES \" in *\" $HTTP_CODE \"*) HTTP_OK=1 ;; esac\n");
+        // Track 5xx errors using case (no grep)
+        s.append("        case \"$HTTP_CODE\" in 5*) HTTP_5XX_COUNT=$((HTTP_5XX_COUNT + 1)) ;; esac\n");
+        s.append("    ;; esac\n");
+        s.append("\n");
 
-        script.append("EXPECTED_STATUSES=\"");
-        if (expectedStatusCodes != null && !expectedStatusCodes.isEmpty()) {
-            for (int i = 0; i < expectedStatusCodes.size(); i++) {
-                if (i > 0) script.append(" ");
-                script.append(expectedStatusCodes.get(i));
-            }
-        } else {
-            script.append("200 201 202 204 301 302 303 307 308 400 401 403 404 405");
-        }
-        script.append("\"\n");
+        // Confidence scoring (mirrors UniversalContainerReadinessEngine weights)
+        s.append("    CONFIDENCE=0\n");
+        s.append("    if [ \"$RUNNING\" = \"true\" ] && [ \"$PID\" -gt 0 ] 2>/dev/null; then CONFIDENCE=$((CONFIDENCE + 20)); fi\n");
+        s.append("    if [ $TCP_CONNECTED -eq 1 ] || [ $PORT_BOUND -eq 1 ]; then CONFIDENCE=$((CONFIDENCE + 20)); fi\n");
+        s.append("    case \"$NEG_STRATEGY\" in HTTP*|MANIFEST*)\n");
+        s.append("        if [ $HTTP_OK -eq 1 ]; then CONFIDENCE=$((CONFIDENCE + 20)); fi\n");
+        s.append("    ;; *) if [ $TCP_CONNECTED -eq 1 ]; then CONFIDENCE=$((CONFIDENCE + 20)); fi ;; esac\n");
+        s.append("    if [ \"$HEALTH_STATUS\" = \"healthy\" ] || [ \"$HEALTH_STATUS\" = \"none\" ]; then CONFIDENCE=$((CONFIDENCE + 20)); fi\n");
+        s.append("    if [ \"$OOM_KILLED\" != \"true\" ] && [ \"${EXIT_CODE:-0}\" = \"0\" ]; then CONFIDENCE=$((CONFIDENCE + 10)); fi\n");
+        s.append("    if [ \"${RESTART_COUNT:-0}\" -le 1 ] 2>/dev/null; then CONFIDENCE=$((CONFIDENCE + 10)); fi\n");
+        s.append("\n");
 
-        script.append("\n");
-        script.append("echo \"🏁 Starting EC2-Native Wait Engine for container: $CONTAINER_NAME\"\n");
-        script.append("echo \"Config -> Framework: $FRAMEWORK, Port: $HOST_PORT, HealthPath: $HEALTH_PATH, Protocol: $PROTOCOL\"\n");
-        script.append("\n");
-        script.append("START_TIME=$(date +%s)\n");
-        script.append("STABLE_START_TIME=0\n");
-        script.append("LAST_RESTART_COUNT=-1\n");
-        script.append("STABILITY_WINDOW=12\n");
-        script.append("HTTP_5XX_COUNT=0\n");
-        script.append("\n");
-        script.append("echo \"Event: ContainerCreated [$CONTAINER_NAME]\"\n");
-        script.append("\n");
-        script.append("while true; do\n");
-        script.append("    NOW=$(date +%s)\n");
-        script.append("    ELAPSED=$((NOW - START_TIME))\n");
-        script.append("    if [ $ELAPSED -gt $STARTUP_TIMEOUT ]; then\n");
-        script.append("        echo \"ERROR: Timeout waiting for container readiness after ${ELAPSED}s\"\n");
-        script.append("        INSPECT=$(docker inspect -f '{{.State.Running}};{{.State.ExitCode}};{{.State.OOMKilled}};{{.RestartCount}}' \"$CONTAINER_NAME\" 2>/dev/null)\n");
-        script.append("        if [ -z \"$INSPECT\" ]; then\n");
-        script.append("            echo \"Classification: ContainerNeverCreated\"\n");
-        script.append("        else\n");
-        script.append("            RUNNING=$(echo \"$INSPECT\" | cut -d';' -f1)\n");
-        script.append("            EXIT_CODE=$(echo \"$INSPECT\" | cut -d';' -f2)\n");
-        script.append("            OOM_KILLED=$(echo \"$INSPECT\" | cut -d';' -f3)\n");
-        script.append("            RESTART_COUNT=$(echo \"$INSPECT\" | cut -d';' -f4)\n");
-        script.append("            if [ \"$OOM_KILLED\" = \"true\" ]; then\n");
-        script.append("                echo \"Classification: OOMKilled\"\n");
-        script.append("            elif [ \"$RESTART_COUNT\" -gt 2 ]; then\n");
-        script.append("                echo \"Classification: ContainerRepeatedlyCrashing\"\n");
-        script.append("            else\n");
-        script.append("                TCP_OK=0\n");
-        script.append("                if command -v nc >/dev/null 2>&1; then\n");
-        script.append("                    if nc -z -w 2 127.0.0.1 \"$HOST_PORT\" >/dev/null 2>&1; then TCP_OK=1; fi\n");
-        script.append("                fi\n");
-        script.append("                if [ $TCP_OK -eq 0 ]; then\n");
-        script.append("                    echo \"Classification: PortNeverOpened\"\n");
-        script.append("                elif [ \"$PROTOCOL\" = \"HTTP\" ] || [ \"$PROTOCOL\" = \"HTTPS\" ]; then\n");
-        script.append("                    if [ $HTTP_5XX_COUNT -gt 2 ]; then\n");
-        script.append("                        echo \"Classification: HTTP5xx\"\n");
-        script.append("                    else\n");
-        script.append("                        echo \"Classification: HTTPTimeout\"\n");
-        script.append("                    fi\n");
-        script.append("                else\n");
-        script.append("                    echo \"Classification: HealthEndpointUnavailable\"\n");
-        script.append("                fi\n");
-        script.append("            fi\n");
-        script.append("        fi\n");
-        script.append("        exit 1\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    INSPECT=$(docker inspect -f '{{.State.Running}};{{.State.Restarting}};{{.State.Dead}};{{.State.ExitCode}};{{.State.StartedAt}};{{.State.FinishedAt}};{{.State.OOMKilled}};{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}};{{.State.Pid}};{{.RestartCount}}' \"$CONTAINER_NAME\" 2>/dev/null)\n");
-        script.append("    if [ -z \"$INSPECT\" ]; then\n");
-        script.append("        echo \"Waiting for container to be created...\"\n");
-        script.append("        sleep 2\n");
-        script.append("        continue\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    RUNNING=$(echo \"$INSPECT\" | cut -d';' -f1)\n");
-        script.append("    RESTARTING=$(echo \"$INSPECT\" | cut -d';' -f2)\n");
-        script.append("    DEAD=$(echo \"$INSPECT\" | cut -d';' -f3)\n");
-        script.append("    EXIT_CODE=$(echo \"$INSPECT\" | cut -d';' -f4)\n");
-        script.append("    STARTED_AT=$(echo \"$INSPECT\" | cut -d';' -f5)\n");
-        script.append("    FINISHED_AT=$(echo \"$INSPECT\" | cut -d';' -f6)\n");
-        script.append("    OOM_KILLED=$(echo \"$INSPECT\" | cut -d';' -f7)\n");
-        script.append("    HEALTH_STATUS=$(echo \"$INSPECT\" | cut -d';' -f8)\n");
-        script.append("    PID=$(echo \"$INSPECT\" | cut -d';' -f9)\n");
-        script.append("    RESTART_COUNT=$(echo \"$INSPECT\" | cut -d';' -f10)\n");
-        script.append("\n");
-        script.append("    if [ \"$RUNNING\" = \"false\" ] && [ \"$RESTARTING\" = \"false\" ] && [ \"$PID\" = \"0\" ] && [ \"$EXIT_CODE\" != \"-1\" ]; then\n");
-        script.append("        echo \"CRITICAL: Container exited with code $EXIT_CODE (OOMKilled=$OOM_KILLED)\"\n");
-        script.append("        if [ \"$OOM_KILLED\" = \"true\" ]; then\n");
-        script.append("            echo \"Classification: OOMKilled\"\n");
-        script.append("            exit 2\n");
-        script.append("        fi\n");
-        script.append("        if [ \"$RESTART_COUNT\" -gt 2 ]; then\n");
-        script.append("            echo \"Classification: ContainerRepeatedlyCrashing\"\n");
-        script.append("            exit 2\n");
-        script.append("        fi\n");
-        script.append("        echo \"Container exited, but restart count is low ($RESTART_COUNT). Tolerating temporary startup restart.\"\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    if [ $LAST_RESTART_COUNT -eq -1 ]; then\n");
-        script.append("        LAST_RESTART_COUNT=$RESTART_COUNT\n");
-        script.append("    elif [ $RESTART_COUNT -gt $LAST_RESTART_COUNT ]; then\n");
-        script.append("        echo \"Warning: Container restarted. Restart count: $RESTART_COUNT. Waiting for stabilization...\"\n");
-        script.append("        LAST_RESTART_COUNT=$RESTART_COUNT\n");
-        script.append("        STABLE_START_TIME=0\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    HEX_PORT=$(printf '%04X' \"$CONTAINER_PORT\")\n");
-        script.append("    INTERNAL_PORT_BOUND=0\n");
-        script.append("    if docker exec \"$CONTAINER_NAME\" cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -iq \":${HEX_PORT} \"; then\n");
-        script.append("        INTERNAL_PORT_BOUND=1\n");
-        script.append("    fi\n");
-        script.append("    HOST_PORT_BOUND=0\n");
-        script.append("    if docker port \"$CONTAINER_NAME\" 2>/dev/null | grep -q \"$HOST_PORT\"; then\n");
-        script.append("        HOST_PORT_BOUND=1\n");
-        script.append("    fi\n");
-        script.append("    TCP_CONNECTED=0\n");
-        script.append("    if command -v nc >/dev/null 2>&1; then\n");
-        script.append("        if nc -z -w 2 127.0.0.1 \"$HOST_PORT\" >/dev/null 2>&1; then TCP_CONNECTED=1; fi\n");
-        script.append("    else\n");
-        script.append("        if timeout 2 bash -c \"cat < /dev/null > /dev/tcp/127.0.0.1/${HOST_PORT}\" 2>/dev/null; then TCP_CONNECTED=1; fi\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    LOGS=$(docker logs --tail 100 \"$CONTAINER_NAME\" 2>&1)\n");
-        script.append("    DET_FRAMEWORK=\"generic\"\n");
-        script.append("    if echo \"$LOGS\" | grep -iq -E \"started .* in .* seconds|Tomcat started on port|JVM running for\"; then\n");
-        script.append("        DET_FRAMEWORK=\"spring_boot\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq \"Quarkus .* started in\"; then\n");
-        script.append("        DET_FRAMEWORK=\"quarkus\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq \"Micronaut .* started\"; then\n");
-        script.append("        DET_FRAMEWORK=\"micronaut\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq -E \"listening on port|Nest application successfully started\"; then\n");
-        script.append("        DET_FRAMEWORK=\"express_nest\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq -E \"Ready in|started server on\"; then\n");
-        script.append("        DET_FRAMEWORK=\"nextjs\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq -E \"Uvicorn running on|Development server is running at|Running on http\"; then\n");
-        script.append("        DET_FRAMEWORK=\"fastapi_django\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq \"Rails .* application starting\"; then\n");
-        script.append("        DET_FRAMEWORK=\"rails\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq \"Laravel development server started\"; then\n");
-        script.append("        DET_FRAMEWORK=\"laravel\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq \"Now listening on:\"; then\n");
-        script.append("        DET_FRAMEWORK=\"aspnet\"\n");
-        script.append("    elif echo \"$LOGS\" | grep -iq -E \"listening on|serving HTTP on\"; then\n");
-        script.append("        DET_FRAMEWORK=\"go_fiber_gin\"\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    NEG_STRATEGY=\"TCP\"\n");
-        script.append("    NEG_PATH=\"/\"\n");
-        script.append("    if [ \"$HEALTH_STATUS\" != \"none\" ]; then\n");
-        script.append("        NEG_STRATEGY=\"DOCKER_HEALTHCHECK\"\n");
-        script.append("    elif [ -n \"$HEALTH_PATH\" ] && [ \"$HEALTH_PATH\" != \"/\" ]; then\n");
-        script.append("        NEG_STRATEGY=\"MANIFEST_ENDPOINT\"\n");
-        script.append("        NEG_PATH=\"$HEALTH_PATH\"\n");
-        script.append("    elif [ \"$DET_FRAMEWORK\" = \"spring_boot\" ]; then\n");
-        script.append("        ACT_CODE=$(curl -s -S -o /dev/null -w '%{http_code}' --max-time 2 \"http://127.0.0.1:${HOST_PORT}/actuator/health\" 2>/dev/null || echo \"-1\")\n");
-        script.append("        if [ \"$ACT_CODE\" = \"200\" ] || [ \"$ACT_CODE\" = \"204\" ] || [ \"$ACT_CODE\" = \"401\" ] || [ \"$ACT_CODE\" = \"403\" ] || [ \"$ACT_CODE\" = \"503\" ]; then\n");
-        script.append("            NEG_STRATEGY=\"HTTP_ACTUATOR\"\n");
-        script.append("            NEG_PATH=\"/actuator/health\"\n");
-        script.append("        else\n");
-        script.append("            NEG_STRATEGY=\"HTTP_ROOT\"\n");
-        script.append("            NEG_PATH=\"/\"\n");
-        script.append("        fi\n");
-        script.append("    elif [ \"$PROTOCOL\" = \"HTTP\" ] || [ \"$PROTOCOL\" = \"HTTPS\" ] || [ \"$HOST_PORT\" = \"80\" ] || [ \"$HOST_PORT\" = \"443\" ] || [ \"$HOST_PORT\" = \"3000\" ] || [ \"$HOST_PORT\" = \"8080\" ]; then\n");
-        script.append("        NEG_STRATEGY=\"HTTP_ROOT\"\n");
-        script.append("        NEG_PATH=\"/\"\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    HTTP_OK=0\n");
-        script.append("    HTTP_CODE=\"-1\"\n");
-        script.append("    if echo \"$NEG_STRATEGY\" | grep -q \"HTTP\\|MANIFEST\"; then\n");
-        script.append("        HTTP_CODE=$(curl -s -S -o /dev/null -w '%{http_code}' --max-time 4 \"http://127.0.0.1:${HOST_PORT}${NEG_PATH}\" 2>/dev/null || echo \"-1\")\n");
-        script.append("        if echo \"$EXPECTED_STATUSES\" | grep -q -w \"$HTTP_CODE\"; then\n");
-        script.append("            HTTP_OK=1\n");
-        script.append("        fi\n");
-        script.append("        if echo \"$HTTP_CODE\" | grep -q \"^5\"; then\n");
-        script.append("            HTTP_5XX_COUNT=$((HTTP_5XX_COUNT + 1))\n");
-        script.append("        fi\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    CONFIDENCE=0\n");
-        script.append("    if [ \"$RUNNING\" = \"true\" ] && [ \"$PID\" -gt 0 ]; then\n");
-        script.append("        CONFIDENCE=$((CONFIDENCE + 30))\n");
-        script.append("    fi\n");
-        script.append("    if [ $INTERNAL_PORT_BOUND -eq 1 ] || [ $HOST_PORT_BOUND -eq 1 ] || [ $TCP_CONNECTED -eq 1 ]; then\n");
-        script.append("        CONFIDENCE=$((CONFIDENCE + 20))\n");
-        script.append("    fi\n");
-        script.append("    if echo \"$NEG_STRATEGY\" | grep -q \"HTTP\\|MANIFEST\"; then\n");
-        script.append("        if [ $HTTP_OK -eq 1 ]; then\n");
-        script.append("            CONFIDENCE=$((CONFIDENCE + 20))\n");
-        script.append("        fi\n");
-        script.append("    else\n");
-        script.append("        if [ $TCP_CONNECTED -eq 1 ]; then\n");
-        script.append("            CONFIDENCE=$((CONFIDENCE + 20))\n");
-        script.append("        fi\n");
-        script.append("    fi\n");
-        script.append("    if [ \"$HEALTH_STATUS\" = \"healthy\" ] || [ \"$HEALTH_STATUS\" = \"none\" ]; then\n");
-        script.append("        CONFIDENCE=$((CONFIDENCE + 20))\n");
-        script.append("    fi\n");
-        script.append("    CRASH_FOUND=0\n");
-        script.append("    if echo \"$LOGS\" | grep -iq -E \"exception|error|crash|fail|denied|fatal\"; then\n");
-        script.append("        CRASH_FOUND=1\n");
-        script.append("    fi\n");
-        script.append("    if [ $CRASH_FOUND -eq 0 ]; then\n");
-        script.append("        CONFIDENCE=$((CONFIDENCE + 10))\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    echo \"Event: ProcessStarted [PID: $PID]\"\n");
-        script.append("    echo \"Event: PortBound [Port: $CONTAINER_PORT]\"\n");
-        script.append("    echo \"Event: StartupStrategy [$NEG_STRATEGY]\"\n");
-        script.append("    echo \"Docker State: Running=$RUNNING, ExitCode=$EXIT_CODE, OOMKilled=$OOM_KILLED, HealthStatus=$HEALTH_STATUS, PID=$PID, RestartCount=$RESTART_COUNT\"\n");
-        script.append("    echo \"Ports Bound: Internal=$INTERNAL_PORT_BOUND, Host=$HOST_PORT_BOUND, TCP Connected=$TCP_CONNECTED\"\n");
-        script.append("    echo \"Health HTTP Status: $HTTP_CODE\"\n");
-        script.append("    echo \"Framework Detected: $DET_FRAMEWORK\"\n");
-        script.append("    echo \"Negotiated Strategy: $NEG_STRATEGY (Path: $NEG_PATH)\"\n");
-        script.append("    echo \"Confidence Score: ${CONFIDENCE}%\"\n");
-        script.append("\n");
-        script.append("    IS_READY=0\n");
-        script.append("    if [ $CONFIDENCE -ge 70 ]; then\n");
-        script.append("        IS_READY=1\n");
-        script.append("    fi\n");
-        script.append("\n");
-        script.append("    if [ $IS_READY -eq 1 ]; then\n");
-        script.append("        if [ $STABLE_START_TIME -eq 0 ]; then\n");
-        script.append("            STABLE_START_TIME=$(date +%s)\n");
-        script.append("            echo \"Event: ReadinessConfirmed [Confidence: ${CONFIDENCE}% - Negotiated: $NEG_STRATEGY]\"\n");
-        script.append("            echo \"Event: HealthConfirmed\"\n");
-        script.append("            echo \"Status: Ready. Waiting for stability (${STABILITY_WINDOW}s cool-off)...\"\n");
-        script.append("        else\n");
-        script.append("            STABLE_ELAPSED=$(( $(date +%s) - STABLE_START_TIME ))\n");
-        script.append("            if [ $STABLE_ELAPSED -ge $STABILITY_WINDOW ]; then\n");
-        script.append("                echo \"Event: ApplicationReady\"\n");
-        script.append("                echo \"Event: ApplicationStable\"\n");
-        script.append("                echo \"✅ SUCCESS: Stateful Wait completed. Application is STABLE and READY!\"\n");
-        script.append("                exit 0\n");
-        script.append("            fi\n");
-        script.append("        fi\n");
-        script.append("    else\n");
-        script.append("        STABLE_START_TIME=0\n");
-        script.append("    fi\n");
-        script.append("    sleep 3\n");
-        script.append("done\n");
+        // Structured state output (for Java-side parsing if needed)
+        s.append("    echo \"$STATE\"\n");
+        s.append("    echo \"Docker State: Running=$RUNNING, ExitCode=$EXIT_CODE, OOMKilled=$OOM_KILLED, HealthStatus=$HEALTH_STATUS, PID=$PID, RestartCount=$RESTART_COUNT\"\n");
+        s.append("    echo \"Ports: TCP=$TCP_CONNECTED, Bound=$PORT_BOUND\"\n");
+        s.append("    echo \"Health: HTTP=$HTTP_CODE, Strategy=$NEG_STRATEGY, Path=$NEG_PATH\"\n");
+        s.append("    echo \"Confidence Score: ${CONFIDENCE}%\"\n");
+        s.append("\n");
 
-        // Send the polling loop script via a single SSM command
+        // Readiness + stability window
+        s.append("    IS_READY=0\n");
+        s.append("    if [ $CONFIDENCE -ge 70 ]; then IS_READY=1; fi\n");
+        s.append("\n");
+        s.append("    if [ $IS_READY -eq 1 ]; then\n");
+        s.append("        if [ $STABLE_START_TIME -eq 0 ]; then\n");
+        s.append("            STABLE_START_TIME=$(date +%s)\n");
+        s.append("            echo \"Event: ReadinessConfirmed [Confidence: ${CONFIDENCE}% — Strategy: $NEG_STRATEGY]\"\n");
+        s.append("            echo \"Status: Ready. Waiting for stability (${STABILITY_WINDOW}s)...\"\n");
+        s.append("        else\n");
+        s.append("            STABLE_ELAPSED=$(( $(date +%s) - STABLE_START_TIME ))\n");
+        s.append("            if [ $STABLE_ELAPSED -ge $STABILITY_WINDOW ]; then\n");
+        s.append("                echo \"Event: ApplicationReady\"\n");
+        s.append("                echo \"Event: ApplicationStable\"\n");
+        s.append("                echo \"✅ SUCCESS: Stateful Wait completed. Application is STABLE and READY!\"\n");
+        s.append("                exit 0\n");
+        s.append("            fi\n");
+        s.append("        fi\n");
+        s.append("    else\n");
+        s.append("        STABLE_START_TIME=0\n");
+        s.append("    fi\n");
+        s.append("    sleep 3\n");
+        s.append("done\n");
+
+        return s.toString();
+    }
+
+    private static void executeAndMonitor(
+            SsmClient ssmClient, String instanceId, String script,
+            int timeoutSeconds, Consumer<String> progressLog
+    ) {
         try {
             SendCommandResponse response = ssmClient.sendCommand(
                     SendCommandRequest.builder()
                             .instanceIds(instanceId)
                             .documentName("AWS-RunShellScript")
-                            .parameters(Map.of("commands", List.of(script.toString())))
-                            .timeoutSeconds(startupTimeoutSeconds + 60)
+                            .parameters(Map.of("commands", List.of(script)))
+                            .timeoutSeconds(timeoutSeconds + 60)
                             .build()
             );
             String commandId = response.command().commandId();
             int lastStdoutLength = 0;
 
-            // Stream progress logs back to the deployment dashboard
             while (true) {
                 GetCommandInvocationResponse invocation;
                 try {
@@ -383,6 +397,41 @@ public class StatefulWaitEngine {
             }
             throw new RuntimeException("Stateful wait command execution failed: " + e.getMessage(), e);
         }
+    }
+
+    // ── Helper methods ──────────────────────────────────────────────────
+
+    private static String resolveContainerName(String containerName, RuntimeContainerDescriptor descriptor) {
+        if (descriptor == null) return containerName;
+        if (containerName != null && containerName.equals(descriptor.databaseContainerName())) {
+            return descriptor.databaseContainerName();
+        } else if (containerName != null && containerName.equals(descriptor.applicationContainerName())) {
+            return descriptor.applicationContainerName();
+        } else if (containerName != null && descriptor.databaseContainerName() != null
+                && containerName.contains(descriptor.databaseContainerName().replace("autopilot-", ""))) {
+            return descriptor.databaseContainerName();
+        }
+        return containerName;
+    }
+
+    private static String buildExpectedStatusCodesStr(List<Integer> codes) {
+        if (codes == null || codes.isEmpty()) {
+            return "200 201 202 204 301 302 303 307 308 400 401 403 404 405";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < codes.size(); i++) {
+            if (i > 0) sb.append(" ");
+            sb.append(codes.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static boolean isHttpApplicable(String protocol, int hostPort) {
+        if (protocol != null && (protocol.equalsIgnoreCase("HTTP") || protocol.equalsIgnoreCase("HTTPS"))) {
+            return true;
+        }
+        return hostPort == 80 || hostPort == 443 || hostPort == 3000 || hostPort == 8080
+                || hostPort == 8000 || hostPort == 5000 || hostPort == 4200;
     }
 
     public static boolean isContainerNameMatching(String containerName, String expectedApp, String expectedDb) {

@@ -15,15 +15,6 @@ import java.util.*;
 
 /**
  * Universal Runtime Verification Platform V5.
- *
- * Evaluates deployment quality through independent capability-driven verification modules
- * after the application reaches the STABLE state.
- *
- * Uses VerificationPolicyEngine to dynamically resolve severity thresholds.
- *
- * It NEVER restarts containers, modifies runtime, redeploys, or provisions infrastructure.
- *
- * @since V5.4 — ADR-012
  */
 @Service
 public class RuntimeVerificationPlatformV5 {
@@ -80,11 +71,25 @@ public class RuntimeVerificationPlatformV5 {
         return new PlatformVerificationResult(snapshot, qualityReport, moduleResults, timeline);
     }
 
-    @lombok.Value
     public static class PlatformVerificationResult {
-        VerificationSnapshot snapshot;
-        VerificationReports.DeploymentQualityReport qualityReport;
-        List<ModuleResult> moduleResults;
-        List<String> timeline;
+        private final VerificationSnapshot snapshot;
+        private final VerificationReports.DeploymentQualityReport qualityReport;
+        private final List<ModuleResult> moduleResults;
+        private final List<String> timeline;
+
+        public PlatformVerificationResult(VerificationSnapshot snapshot,
+                                           VerificationReports.DeploymentQualityReport qualityReport,
+                                           List<ModuleResult> moduleResults,
+                                           List<String> timeline) {
+            this.snapshot = snapshot;
+            this.qualityReport = qualityReport;
+            this.moduleResults = moduleResults;
+            this.timeline = timeline;
+        }
+
+        public VerificationSnapshot getSnapshot() { return snapshot; }
+        public VerificationReports.DeploymentQualityReport getQualityReport() { return qualityReport; }
+        public List<ModuleResult> getModuleResults() { return moduleResults; }
+        public List<String> getTimeline() { return timeline; }
     }
 }

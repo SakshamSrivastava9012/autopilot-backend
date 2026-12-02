@@ -2,17 +2,21 @@ package com.autopilot.service.aws;
 
 import com.autopilot.dto.AwsCredentialsDto;
 import com.autopilot.entity.Deployment;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-@Slf4j
 @Service
-@RequiredArgsConstructor
 public class CredentialResolverService {
 
+    private static final Logger log = LoggerFactory.getLogger(CredentialResolverService.class);
+
     private final AwsCredentialService awsCredentialService;
+
+    public CredentialResolverService(AwsCredentialService awsCredentialService) {
+        this.awsCredentialService = awsCredentialService;
+    }
 
     @Value("${autopilot.platform.role-arn:}")
     private String platformRoleArn;

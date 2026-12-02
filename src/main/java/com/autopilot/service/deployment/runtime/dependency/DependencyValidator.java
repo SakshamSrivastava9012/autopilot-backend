@@ -29,11 +29,11 @@ public class DependencyValidator {
         String username = contract.getUsername();
         String password = contract.getPassword();
         String database = contract.getDatabase();
-        
+
         System.out.println("✅ Validating Credentials for Provider: " + provider + " on " + host + ":" + port);
 
         boolean isRuntimeHost = isDockerOrRuntimeHost(provider, host);
-        
+
         // 1. DNS Verification (Bypassed for runtime-generated hostnames per ADR-009/010)
         if (!isRuntimeHost) {
             try {
@@ -51,7 +51,7 @@ public class DependencyValidator {
                         .build();
             }
         }
-        
+
         // 2. TCP Port Verification (Local network check or SSM container status check)
         boolean tcpOk = false;
         if (!isRuntimeHost) {
@@ -77,7 +77,7 @@ public class DependencyValidator {
                 }
             } catch (Exception ignored) {}
         }
-        
+
         // If it's a runtime host provisioned locally or in progress, bypass pre-flight TCP block if initial setup
         if (!tcpOk && isRuntimeHost) {
             System.out.println("ADR-009/010: Pre-flight TCP check deferred for runtime provider [" + provider + "] host [" + host + "]");
@@ -96,7 +96,7 @@ public class DependencyValidator {
                     .suggestedFix("Verify security group rules, routing tables, and that the service is running.")
                     .build();
         }
-        
+
         // 3. Authentication & DB/User Verification
         String targetHost = isRuntimeHost ? "127.0.0.1" : host;
         if ("MYSQL".equalsIgnoreCase(provider) || "DOCKER_RUNTIME".equalsIgnoreCase(provider)) {
@@ -147,7 +147,7 @@ public class DependencyValidator {
                 }
             }
         }
-        
+
         return DependencyReports.CredentialValidationReport.builder()
                 .success(true)
                 .provider(provider)
@@ -170,11 +170,11 @@ public class DependencyValidator {
         String sqlState = e.getSQLState();
         int errorCode = e.getErrorCode();
         String msg = e.getMessage();
-        
+
         String failureType = "DATABASE_NEGOTIATION_FAILED";
         String rootCause = msg;
         String suggestedFix = "Check database logs and properties.";
-        
+
         if ("28000".equals(sqlState) || errorCode == 1045) {
             failureType = "DATABASE_AUTHENTICATION_FAILED";
             suggestedFix = "Verify username and password credentials are correct and match the database server config.";
@@ -188,7 +188,7 @@ public class DependencyValidator {
             failureType = "DATABASE_TLS_FAILED";
             suggestedFix = "Verify TLS/SSL settings on both client and database server.";
         }
-        
+
         return DependencyReports.CredentialValidationReport.builder()
                 .success(false)
                 .failureType(failureType)
@@ -205,12 +205,12 @@ public class DependencyValidator {
         String failureType = "DATABASE_AUTHENTICATION_FAILED";
         String rootCause = out != null ? out.trim() : "Unknown SSM output check failure";
         String suggestedFix = "Ensure password, username, and database name match perfectly.";
-        
+
         if (rootCause.contains("database") && rootCause.contains("does not exist")) {
             failureType = "DATABASE_NOT_FOUND";
             suggestedFix = "Make sure database '" + database + "' has been initialized.";
         }
-        
+
         return DependencyReports.CredentialValidationReport.builder()
                 .success(false)
                 .failureType(failureType)

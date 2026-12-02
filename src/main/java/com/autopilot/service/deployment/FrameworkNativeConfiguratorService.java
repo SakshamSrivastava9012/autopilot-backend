@@ -16,12 +16,12 @@ public class FrameworkNativeConfiguratorService {
         if (basePath == null || basePath.equals("/")) {
             return;
         }
-        
+
         Path projectRoot = Path.of(service.getPath());
         if (Files.isRegularFile(projectRoot)) {
             projectRoot = projectRoot.getParent();
         }
-        
+
         String framework = service.getFramework() != null ? service.getFramework().toLowerCase() : "";
         System.out.println("🔧 Attempting native configuration for framework: " + framework + " with basePath: " + basePath);
 
@@ -34,6 +34,8 @@ public class FrameworkNativeConfiguratorService {
                 configureNuxt(projectRoot, basePath);
             } else if (framework.contains("astro")) {
                 configureAstro(projectRoot, basePath);
+            } else if (framework.contains("django")) {
+                configureDjango(projectRoot, basePath);
             }
         } catch (Exception e) {
             System.err.println("⚠️ Failed to inject native configuration for " + framework + ": " + e.getMessage());
@@ -43,7 +45,7 @@ public class FrameworkNativeConfiguratorService {
     private void configureNextJs(Path root, String basePath) throws IOException {
         Path nextConfig = root.resolve("next.config.js");
         Path nextConfigMjs = root.resolve("next.config.mjs");
-        
+
         String injection = "\n// AUTOPILOT NATIVE CONFIG\n" +
                 "const autopilotBasePath = '" + basePath + "';\n";
 
@@ -75,12 +77,12 @@ public class FrameworkNativeConfiguratorService {
     private void configureVite(Path root, String basePath) throws IOException {
         Path viteConfig = root.resolve("vite.config.js");
         Path viteConfigTs = root.resolve("vite.config.ts");
-        
+
         String injection = "\n// AUTOPILOT NATIVE CONFIG\n" +
                 "const autopilotBase = '" + basePath + "/';\n";
 
         Path target = Files.exists(viteConfigTs) ? viteConfigTs : (Files.exists(viteConfig) ? viteConfig : null);
-        
+
         if (target != null) {
             String content = Files.readString(target);
             if (!content.contains("base:")) {
@@ -95,7 +97,7 @@ public class FrameworkNativeConfiguratorService {
     private void configureNuxt(Path root, String basePath) throws IOException {
         Path nuxtConfig = root.resolve("nuxt.config.ts");
         if (!Files.exists(nuxtConfig)) nuxtConfig = root.resolve("nuxt.config.js");
-        
+
         if (Files.exists(nuxtConfig)) {
             String content = Files.readString(nuxtConfig);
             if (!content.contains("baseURL")) {
@@ -118,5 +120,32 @@ public class FrameworkNativeConfiguratorService {
                 }
             }
         }
+    }
+
+    private void configureDjango(Path root, String basePath) throws IOException {
+        // Ensure whitenoise is in requirements.txt for static file serving in production
+        Path requirementsTxt = root.resolve("requirements.txt");
+        if (Files.exists(requirementsTxt)) {
+            String content = Files.readString(requirementsTxt);
+            if (!content.toLowerCase().contains("whitenoise")) {
+                System.out.println("🐍 Injecting whitenoise into requirements.txt for Django static file serving");
+                Files.writeString(requirementsTxt, content.stripTrailing() + "\nwhitenoise\n",
+                        StandardOpenOption.TRUNCATE_EXISTING);
+            }
+        }
+        // Also check Pipfile
+        Path pipfile = root.resolve("Pipfile");
+        if (Files.exists(pipfile) && !Files.exists(requirementsTxt)) {
+            String content = Files.readString(pipfile);
+            if (!content.toLowerCase().contains("whitenoise")) {
+                System.out.println("🐍 Injecting whitenoise into Pipfile for Django static file serving");
+                // Insert whitenoise under [packages]
+                if (content.contains("[packages]")) {
+                    content = content.replace("[packages]", "[packages]\nwhitenoise = \"*\"");
+                    Files.writeString(pipfile, content, StandardOpenOption.TRUNCATE_EXISTING);
+                }
+            }
+        }
+        System.out.println("🐍 Django native configuration applied for basePath: " + basePath);
     }
 }

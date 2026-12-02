@@ -60,14 +60,14 @@ public class BrowserVerificationModule implements VerificationModule {
             for (PuppeteerResult.PuppeteerConsoleError err : diag.getConsoleErrors()) {
                 String msg = err.getMessage();
                 if (msg == null) msg = "";
-                
+
                 boolean isFatal = false;
-                
+
                 // Check if it is a true exception or fatal crash
                 if ("JS_EXCEPTION".equalsIgnoreCase(err.getType())) {
                     isFatal = true;
-                } else if (msg.contains("ReferenceError") || msg.contains("SyntaxError") || 
-                           msg.contains("TypeError") || msg.contains("hydration failed") || 
+                } else if (msg.contains("ReferenceError") || msg.contains("SyntaxError") ||
+                           msg.contains("TypeError") || msg.contains("hydration failed") ||
                            msg.contains("Minified React error")) {
                     isFatal = true;
                 }
@@ -81,7 +81,14 @@ public class BrowserVerificationModule implements VerificationModule {
             }
         }
 
-        String summary = passed 
+        if (!findings.isEmpty()) {
+            System.err.println("❌ BrowserVerificationModule findings: " + findings);
+        }
+        if (!warnings.isEmpty()) {
+            System.out.println("⚠️ BrowserVerificationModule warnings: " + warnings);
+        }
+
+        String summary = passed
                 ? "Browser DOM loaded and verified successfully without fatal runtime exceptions."
                 : "Browser verification failed due to fatal page errors.";
 

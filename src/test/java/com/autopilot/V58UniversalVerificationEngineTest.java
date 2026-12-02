@@ -78,7 +78,7 @@ public class V58UniversalVerificationEngineTest {
     void testRepositoryFiles404DoNotFail() {
         PuppeteerResult result = new PuppeteerResult();
         result.setPageStatus(200);
-        
+
         List<PuppeteerResult.PuppeteerRequest> reqs = new ArrayList<>();
         // Simulate browser loading or crawling tsconfig.json and getting 404
         PuppeteerResult.PuppeteerRequest req1 = new PuppeteerResult.PuppeteerRequest();
@@ -87,14 +87,14 @@ public class V58UniversalVerificationEngineTest {
         req1.setFailed(true);
         req1.setStatus(404);
         reqs.add(req1);
-        
+
         PuppeteerResult.PuppeteerRequest req2 = new PuppeteerResult.PuppeteerRequest();
         req2.setUrl("http://15.206.169.10/app-4a767588/package.json");
         req2.setResourceType("fetch");
         req2.setFailed(true);
         req2.setStatus(404);
         reqs.add(req2);
-        
+
         result.setRequests(reqs);
         result.setConsoleErrors(new ArrayList<>());
 

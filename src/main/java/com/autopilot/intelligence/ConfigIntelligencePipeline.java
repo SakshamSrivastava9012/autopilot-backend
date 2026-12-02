@@ -93,10 +93,24 @@ public class ConfigIntelligencePipeline {
             }
         }
 
-        // Add referenced env vars (with placeholder values if not already known)
+        // Add referenced env vars — let UniversalConfigurationEngine resolve missing ones
+        com.autopilot.service.deployment.v5.config.ConfigurationClassifier classifier = new com.autopilot.service.deployment.v5.config.ConfigurationClassifier();
+        com.autopilot.service.deployment.v5.config.SecretGenerator secretGenerator = new com.autopilot.service.deployment.v5.config.SecretGenerator();
+        com.autopilot.service.deployment.v5.config.UniversalAliasResolver aliasResolver = new com.autopilot.service.deployment.v5.config.UniversalAliasResolver();
+        com.autopilot.service.deployment.v5.config.UniversalConfigurationEngine configEngine =
+                new com.autopilot.service.deployment.v5.config.UniversalConfigurationEngine(classifier, secretGenerator, aliasResolver);
+
         for (String refVar : referencedVars) {
             if (!envMap.containsKey(refVar)) {
-                envMap.put(refVar, "");
+                com.autopilot.service.deployment.v5.config.SecretClassification cat = classifier.classify(refVar);
+                if (cat == com.autopilot.service.deployment.v5.config.SecretClassification.REQUIRED_SECRET) {
+                    envMap.put(refVar, secretGenerator.generateSecret(refVar));
+                } else if (cat == com.autopilot.service.deployment.v5.config.SecretClassification.GENERATED_DEFAULT) {
+                    if (refVar.equalsIgnoreCase("PORT") || refVar.equalsIgnoreCase("SERVER_PORT")) {
+                        envMap.put(refVar, "8080");
+                    }
+                }
+                // OPTIONAL, DISCOVERED, USER_REQUIRED with no value are NOT put as empty string "" into envMap!
             }
         }
 

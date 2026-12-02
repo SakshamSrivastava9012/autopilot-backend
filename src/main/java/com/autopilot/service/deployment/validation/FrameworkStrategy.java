@@ -54,5 +54,11 @@ public interface FrameworkStrategy {
         return List.of();
     }
 
+    default String startCommand() {
+        if (com.autopilot.service.deployment.v5.runtime.contract.RuntimeAuthority.isBuildCompleted()) {
+            throw new com.autopilot.service.deployment.v5.runtime.contract.RuntimeAuthorityViolationException("Accessing FrameworkStrategy.startCommand after build completion is forbidden.");
+        }
+        return null;
+    }
 }
 

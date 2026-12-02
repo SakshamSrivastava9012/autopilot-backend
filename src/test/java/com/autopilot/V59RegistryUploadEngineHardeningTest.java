@@ -26,11 +26,11 @@ public class V59RegistryUploadEngineHardeningTest {
     @DisplayName("RegistryUploadEngine detects retryable errors (connection reset, TLS timeout, EOF) and resumes on ECR layer match")
     void testRegistryUploadResiliency() throws Exception {
         EcrClient ecrClient = mock(EcrClient.class);
-        
-        // Mock layer availability responses. 
+
+        // Mock layer availability responses.
         // In ECR, initially 1 layer exists. During retries, more layers can be reported as completed (resumed).
         AtomicInteger ecrQueryCount = new AtomicInteger(0);
-        
+
         when(ecrClient.batchCheckLayerAvailability(any(BatchCheckLayerAvailabilityRequest.class)))
                 .thenAnswer(invocation -> {
                     int count = ecrQueryCount.incrementAndGet();
@@ -54,7 +54,7 @@ public class V59RegistryUploadEngineHardeningTest {
                 });
 
         List<String> progressLogs = new ArrayList<>();
-        
+
         // Create an anonymous subclass of RegistryUploadEngine to stub out OS process dependencies.
         RegistryUploadEngine engine = new RegistryUploadEngine() {
             private int pushAttempt = 0;
@@ -124,7 +124,7 @@ public class V59RegistryUploadEngineHardeningTest {
         assertEquals("my-large-image", report.getImageName());
         assertEquals("123456789012.dkr.ecr.us-east-1.amazonaws.com", report.getRegistry());
         assertEquals(2, report.getTotalLayers());
-        
+
         // Assert that logs captured the retries and custom progress streaming
         assertTrue(progressLogs.stream().anyMatch(log -> log.contains("connection reset by peer")));
         assertTrue(progressLogs.stream().anyMatch(log -> log.contains("TLS handshake timeout")));

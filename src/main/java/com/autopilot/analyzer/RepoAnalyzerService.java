@@ -21,8 +21,16 @@ public class RepoAnalyzerService {
     private final ProjectClassifier projectClassifier;
     private final ServiceClassifier serviceClassifier;
     private final com.autopilot.service.deployment.validation.StrategyResolver strategyResolver;
+    private final com.autopilot.analyzer.discovery.engine.RepositoryDiscoveryEngine discoveryEngine;
+    private final com.autopilot.analyzer.identity.CanonicalServiceIdGenerator serviceIdGenerator;
+    private final com.autopilot.service.deployment.v5.runtime.python.UniversalPythonRuntimeDiscoveryEngine pythonRuntimeDiscoveryEngine;
 
     public RepoAnalysisResult analyzeWorkspace(Path workspace) throws Exception {
+        com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+            "Framework Detection",
+            "BEFORE",
+            null, null, null, null, null, null, null, null, null
+        );
         RepoAnalysisResult result = new RepoAnalysisResult();
 
         // 1. Log the repository tree
@@ -33,119 +41,185 @@ public class RepoAnalyzerService {
         treeLines.forEach(System.out::println);
         System.out.println("🌳 -----------------------");
 
-        // 2. Discover service roots
-        Set<Path> finalServiceDirs = discoveryService.discoverServiceRoots(workspace);
-        System.out.println("🔍 Discovered service directory roots: " + finalServiceDirs);
+        // 2. Discover services using Universal Repository Discovery Engine
+        com.autopilot.analyzer.discovery.model.DiscoveryReport report = discoveryEngine.discover(workspace);
+        if (report != null && report.getLogs() != null) {
+            report.getLogs().forEach(System.out::println);
+        }
 
-        // Walk workspace to collect files for detectors
-        List<String> files = Files.walk(workspace)
-                .filter(Files::isRegularFile)
-                .filter(path -> {
-                    for (Path element : workspace.relativize(path)) {
-                        String name = element.toString();
-                        if (name.equals("node_modules") || name.equals(".git") ||
-                            name.equals("target") || name.equals("build") || name.equals(".gradle")) {
-                            return false;
-                        }
-                    }
-                    return true;
-                })
-                .map(path -> workspace.relativize(path).toString())
-                .collect(Collectors.toList());
-
-        result.setDockerized(files.stream().anyMatch(f -> f.endsWith("Dockerfile")));
         List<ServiceConfig> detectedServices = new ArrayList<>();
 
-        for (Path serviceDir : finalServiceDirs) {
-            Path subWorkspace = workspace.resolve(serviceDir);
-
-            // Collect files belonging only to this service directory (excluding child sub-services)
-            List<String> dirFiles = new ArrayList<>();
-            for (String file : files) {
-                Path filePath = Path.of(file);
-                boolean underServiceDir = serviceDir.toString().isEmpty() || filePath.startsWith(serviceDir);
-                if (underServiceDir) {
-                    boolean belongsToSubService = false;
-                    for (Path otherDir : finalServiceDirs) {
-                        if (!otherDir.equals(serviceDir) && isNested(otherDir, serviceDir) && filePath.startsWith(otherDir)) {
-                            belongsToSubService = true;
-                            break;
-                        }
-                    }
-                    if (!belongsToSubService) {
-                        Path relPath = serviceDir.toString().isEmpty() ? filePath : serviceDir.relativize(filePath);
-                        dirFiles.add(relPath.toString());
-                    }
-                }
-            }
-
-            // Perform framework classification
-            FrameworkMetadata metadata = projectClassifier.classifyProject(subWorkspace, dirFiles);
-
-            if (metadata != null) {
+        if (report != null && !report.getDetectedServices().isEmpty()) {
+            for (com.autopilot.analyzer.discovery.model.ServiceCandidate cand : report.getDetectedServices()) {
                 ServiceConfig serviceConfig = new ServiceConfig();
-                String serviceId = serviceDir.toString().isEmpty() || serviceDir.toString().equals(".")
-                        ? metadata.getName()
-                        : serviceDir.getFileName().toString();
-
-                serviceConfig.setServiceId(serviceId);
-                serviceConfig.setServiceRoot(subWorkspace.toAbsolutePath().normalize().toString());
+                serviceConfig.setServiceId(cand.getServiceId());
+                serviceConfig.setDisplayName(cand.getDisplayName());
+                serviceConfig.setName(cand.getDisplayName());
+                serviceConfig.setEntrypoint(cand.getStartCommand());
+                serviceConfig.setServiceRoot(cand.getServiceRoot().toAbsolutePath().normalize().toString());
                 serviceConfig.setRepositoryRoot(workspace.toAbsolutePath().normalize().toString());
-                serviceConfig.setDockerContext(subWorkspace.toAbsolutePath().normalize().toString());
-                serviceConfig.setDockerfileLocation(subWorkspace.resolve("Dockerfile").toAbsolutePath().normalize().toString());
+                serviceConfig.setDockerContext(cand.getServiceRoot().toAbsolutePath().normalize().toString());
+                serviceConfig.setDockerfileLocation(cand.getServiceRoot().resolve("Dockerfile").toAbsolutePath().normalize().toString());
 
-                serviceConfig.setFramework(metadata.getFrameworkType().name().toLowerCase());
-                serviceConfig.setLanguage(metadata.getLanguage());
-                serviceConfig.setRuntime(metadata.getRuntimeType().name());
-                serviceConfig.setPackageManager(metadata.getPackageManager().name());
-                serviceConfig.setBuildCommand(metadata.getBuildCommand());
-                serviceConfig.setStartCommand(metadata.getStartCommand());
-                serviceConfig.setPort(metadata.getPort());
+                serviceConfig.setFramework(cand.getFramework());
+                serviceConfig.setLanguage(cand.getLanguage());
+                serviceConfig.setRuntimeVersion(cand.getRuntime());
 
-                String outDir = metadata.getOutputDirectory();
-                if (outDir != null && !outDir.equals(".")) {
-                    serviceConfig.setArtifactLocation(subWorkspace.resolve(outDir).toAbsolutePath().normalize().toString());
-                } else {
-                    serviceConfig.setArtifactLocation(subWorkspace.toAbsolutePath().normalize().toString());
+                String rtStr = "GENERIC";
+                String fwLower = cand.getFramework() != null ? cand.getFramework().toLowerCase() : "";
+                String langLower = cand.getLanguage() != null ? cand.getLanguage().toLowerCase() : "";
+                if (fwLower.contains("react") || fwLower.contains("vue") || fwLower.contains("angular")
+                        || fwLower.contains("astro") || fwLower.contains("gatsby") || fwLower.contains("solidjs")
+                        || fwLower.contains("preact") || fwLower.contains("lit") || fwLower.contains("static")) {
+                    rtStr = "STATIC";
+                } else if (fwLower.contains("next") || fwLower.contains("nuxt") || fwLower.contains("ssr") || fwLower.contains("sveltekit")) {
+                    rtStr = "SSR";
+                } else if (langLower.contains("javascript") || langLower.contains("node") || langLower.contains("typescript")) {
+                    rtStr = "NODE_SERVER";
+                } else if (langLower.contains("java")) {
+                    rtStr = "JAVA_JAR";
+                } else if (langLower.contains("python")) {
+                    rtStr = "PYTHON";
+                } else if (langLower.contains("go")) {
+                    rtStr = "GO_BINARY";
+                } else if (langLower.contains("rust")) {
+                    rtStr = "RUST_BINARY";
+                }
+                serviceConfig.setRuntime(rtStr);
+
+                serviceConfig.setBuildCommand(cand.getBuildCommand());
+                serviceConfig.setStartCommand(cand.getStartCommand());
+                serviceConfig.setPort(cand.getContainerPort());
+                serviceConfig.setConfidence(cand.getConfidence());
+                serviceConfig.setRole(cand.getRole() != null ? cand.getRole() : serviceClassifier.classifyRole(serviceConfig));
+                serviceConfig.setStrategyUsed("STRATEGY_" + (cand.getFramework() != null ? cand.getFramework().toUpperCase() : "UNKNOWN"));
+                applyPythonRuntimeContext(serviceConfig);
+
+                boolean hasDockerfile = Files.exists(cand.getServiceRoot().resolve("Dockerfile"));
+                serviceConfig.setDockerfileExists(hasDockerfile);
+
+                try {
+                    com.autopilot.service.deployment.validation.FrameworkStrategy strategy = strategyResolver.resolve(serviceConfig);
+                    serviceConfig.setBuildContext(serviceConfig.getServiceRoot());
+                    serviceConfig.setExpectedManifestFiles(strategy.expectedManifestFiles());
+                    serviceConfig.setDockerStrategy(strategy.getClass().getSimpleName().replace("FrameworkStrategy", "DockerStrategy"));
+                    serviceConfig.setValidatorStrategy(strategy.getClass().getSimpleName().replace("FrameworkStrategy", "Validator"));
+                } catch (Exception ignored) {
                 }
 
-                String version = metadata.getDefaultRuntimeVersion();
-                if ("java".equals(metadata.getLanguage())) {
-                    String detectedJava = projectClassifier.detectJavaVersion(subWorkspace, dirFiles);
-                    if (detectedJava != null) {
-                        version = detectedJava;
-                    }
-                }
-                serviceConfig.setRuntimeVersion(version);
-                serviceConfig.setStrategyUsed("STRATEGY_" + metadata.getFrameworkType().name());
-                serviceConfig.setDockerfileExists(metadata.isDockerfileExists());
-
-                // Assign the architectural role
-                serviceConfig.setRole(serviceClassifier.classifyRole(serviceConfig));
-
-                // Resolve FrameworkStrategy and populate validation metadata fields
-                com.autopilot.service.deployment.validation.FrameworkStrategy strategy = strategyResolver.resolve(serviceConfig);
-                serviceConfig.setBuildContext(serviceConfig.getServiceRoot());
-                serviceConfig.setExpectedManifestFiles(strategy.expectedManifestFiles());
-                serviceConfig.setDockerStrategy(strategy.getClass().getSimpleName().replace("FrameworkStrategy", "DockerStrategy"));
-                serviceConfig.setValidatorStrategy(strategy.getClass().getSimpleName().replace("FrameworkStrategy", "Validator"));
-
-                // Build deployment manifest
                 DeploymentManifest manifest = DeploymentManifest.builder()
-                        .framework(metadata.getFrameworkType().name().toLowerCase())
-                        .runtime(metadata.getRuntimeType().name())
-                        .packageManager(metadata.getPackageManager().name())
-                        .installCommand(DetectorUtils.getInstallCommand(metadata.getPackageManager()))
-                        .buildCommand(metadata.getBuildCommand())
-                        .startCommand(metadata.getStartCommand())
-                        .outputDirectory(metadata.getOutputDirectory())
-                        .healthCheckPath(metadata.getHealthCheckPath())
-                        .port(metadata.getPort())
-                        .environmentVariables(new HashMap<>())
+                        .framework(serviceConfig.getFramework())
+                        .runtime(serviceConfig.getRuntime())
+                        .buildCommand(serviceConfig.getBuildCommand())
+                        .startCommand(serviceConfig.getStartCommand())
+                        .healthCheckPath(cand.getHealthCheckPath())
+                        .port(serviceConfig.getPort())
+                        .environmentVariables(serviceConfig.getPythonRuntimeContext() != null
+                                ? new HashMap<>(serviceConfig.getPythonRuntimeContext().getEnvironment())
+                                : new HashMap<>())
                         .build();
 
                 serviceConfig.setDeploymentManifest(manifest);
                 detectedServices.add(serviceConfig);
+            }
+        }
+
+        // Fallback to legacy discovery if engine finds no candidates (e.g. custom user Dockerfile)
+        if (detectedServices.isEmpty()) {
+            Set<Path> finalServiceDirs = discoveryService.discoverServiceRoots(workspace);
+            System.out.println("🔍 Legacy fallback discovered service directory roots: " + finalServiceDirs);
+
+            List<String> files = Files.walk(workspace)
+                    .filter(Files::isRegularFile)
+                    .filter(path -> {
+                        String fileName = path.getFileName() != null ? path.getFileName().toString().toLowerCase() : "";
+                        if (fileName.equals("dockerfile.generated") || fileName.equals("nginx.conf") ||
+                            fileName.equals("deployment-manifest.json") || fileName.equals("deployed-services.json") ||
+                            fileName.equals("container-metadata.json") || fileName.equals("runtime-metadata.json") ||
+                            fileName.contains(".generated.")) {
+                            return false;
+                        }
+                        for (Path element : workspace.relativize(path)) {
+                            String name = element.toString().toLowerCase();
+                            if (name.equals("node_modules") || name.equals(".git") ||
+                                name.equals("target") || name.equals("build") || name.equals(".gradle") ||
+                                name.equals("generated") || name.equals(".generated") || name.equals("artifacts") ||
+                                name.equals("deployments") || name.equals("scratch")) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    })
+                    .map(path -> workspace.relativize(path).toString())
+                    .collect(Collectors.toList());
+
+            for (Path serviceDir : finalServiceDirs) {
+                Path subWorkspace = workspace.resolve(serviceDir);
+                List<String> dirFiles = new ArrayList<>();
+                for (String file : files) {
+                    Path filePath = Path.of(file);
+                    boolean underServiceDir = serviceDir.toString().isEmpty() || filePath.startsWith(serviceDir);
+                    if (underServiceDir) {
+                        boolean belongsToSubService = false;
+                        for (Path otherDir : finalServiceDirs) {
+                            if (!otherDir.equals(serviceDir) && isNested(otherDir, serviceDir) && filePath.startsWith(otherDir)) {
+                                belongsToSubService = true;
+                                break;
+                            }
+                        }
+                        if (!belongsToSubService) {
+                            Path relPath = serviceDir.toString().isEmpty() ? filePath : serviceDir.relativize(filePath);
+                            dirFiles.add(relPath.toString());
+                        }
+                    }
+                }
+
+                FrameworkMetadata metadata = projectClassifier.classifyProject(subWorkspace, dirFiles);
+                if (metadata != null) {
+                    ServiceConfig serviceConfig = new ServiceConfig();
+                    String displayName = serviceDir.toString().isEmpty() || serviceDir.toString().equals(".")
+                            ? metadata.getName()
+                            : serviceDir.getFileName().toString();
+
+                    String relPath = serviceDir.toString().isEmpty() ? "." : serviceDir.toString();
+                    String canonicalId = serviceIdGenerator.generateServiceId(
+                            workspace.toAbsolutePath().normalize().toString(),
+                            relPath,
+                            metadata.getFrameworkType().name().toLowerCase(),
+                            metadata.getLanguage(),
+                            metadata.getStartCommand()
+                    );
+
+                    serviceConfig.setServiceId(canonicalId);
+                    serviceConfig.setDisplayName(displayName);
+                    serviceConfig.setName(displayName);
+                    serviceConfig.setEntrypoint(metadata.getStartCommand());
+                    serviceConfig.setServiceRoot(subWorkspace.toAbsolutePath().normalize().toString());
+                    serviceConfig.setRepositoryRoot(workspace.toAbsolutePath().normalize().toString());
+                    serviceConfig.setDockerContext(subWorkspace.toAbsolutePath().normalize().toString());
+                    serviceConfig.setDockerfileLocation(subWorkspace.resolve("Dockerfile").toAbsolutePath().normalize().toString());
+
+                    serviceConfig.setFramework(metadata.getFrameworkType().name().toLowerCase());
+                    serviceConfig.setLanguage(metadata.getLanguage());
+                    serviceConfig.setRuntime(metadata.getRuntimeType().name());
+                    serviceConfig.setBuildCommand(metadata.getBuildCommand());
+                    serviceConfig.setStartCommand(metadata.getStartCommand());
+                    serviceConfig.setPort(metadata.getPort());
+                    serviceConfig.setStrategyUsed("STRATEGY_" + metadata.getFrameworkType().name());
+                    serviceConfig.setRole(serviceClassifier.classifyRole(serviceConfig));
+                    applyPythonRuntimeContext(serviceConfig);
+
+                    try {
+                        com.autopilot.service.deployment.validation.FrameworkStrategy strategy = strategyResolver.resolve(serviceConfig);
+                        serviceConfig.setBuildContext(serviceConfig.getServiceRoot());
+                        serviceConfig.setExpectedManifestFiles(strategy.expectedManifestFiles());
+                        serviceConfig.setDockerStrategy(strategy.getClass().getSimpleName().replace("FrameworkStrategy", "DockerStrategy"));
+                        serviceConfig.setValidatorStrategy(strategy.getClass().getSimpleName().replace("FrameworkStrategy", "Validator"));
+                    } catch (Exception ignored) {
+                    }
+
+                    detectedServices.add(serviceConfig);
+                }
             }
         }
 
@@ -158,8 +232,54 @@ public class RepoAnalyzerService {
         result.setServices(detectedServices);
         result.setMonoRepo(detectedServices.size() > 1);
 
+        for (ServiceConfig s : detectedServices) {
+            com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+                "Framework Detection",
+                "AFTER",
+                s.getStartCommand(),
+                s.getEntrypoint(),
+                null,
+                null,
+                s.getServiceRoot(),
+                s.getOriginalFramework() != null ? s.getOriginalFramework() : s.getFramework(),
+                null,
+                null,
+                null
+            );
+        }
+
         System.out.println("✅ Detection complete. Found " + detectedServices.size() + " services");
         return result;
+    }
+
+    private void applyPythonRuntimeContext(ServiceConfig serviceConfig) {
+        String language = serviceConfig.getLanguage() != null ? serviceConfig.getLanguage().toLowerCase() : "";
+        String framework = serviceConfig.getFramework() != null ? serviceConfig.getFramework().toLowerCase() : "";
+        if (!language.equals("python") && !framework.contains("django") && !framework.contains("flask")
+                && !framework.contains("fastapi") && !framework.contains("starlette") && !framework.contains("python")) {
+            return;
+        }
+        if (serviceConfig.getServiceRoot() == null || pythonRuntimeDiscoveryEngine == null) {
+            return;
+        }
+
+        pythonRuntimeDiscoveryEngine.discover(Path.of(serviceConfig.getServiceRoot()), serviceConfig.getFramework())
+                .ifPresent(ctx -> {
+                    serviceConfig.setPythonRuntimeContext(ctx);
+                    if (ctx.getResolvedBuildCommand() != null) {
+                        serviceConfig.setBuildCommand(ctx.getResolvedBuildCommand());
+                    }
+                    if (ctx.getResolvedStartCommand() != null) {
+                        serviceConfig.setStartCommand(ctx.getResolvedStartCommand());
+                        serviceConfig.setEntrypoint(ctx.getResolvedStartCommand());
+                    }
+                    if (ctx.getResolvedContainerPort() != null) {
+                        serviceConfig.setPort(ctx.getResolvedContainerPort());
+                    }
+                    if (ctx.getResolvedDependencyManager() != null) {
+                        serviceConfig.setPackageManager(ctx.getResolvedDependencyManager());
+                    }
+                });
     }
 
     private void validateServices(Path repositoryRoot, List<ServiceConfig> services) {
@@ -215,7 +335,15 @@ public class RepoAnalyzerService {
                 }
             }
         }
+
+        // Execute CSIS Validation Rules
+        new com.autopilot.service.deployment.validation.CanonicalServiceValidator().validateServiceConfigs(repositoryRoot.toAbsolutePath().normalize().toString(), services);
         System.out.println("📋 ----------------------------------");
+    }
+
+    private boolean isIdTaken(List<ServiceConfig> services, String id) {
+        if (services == null || id == null) return false;
+        return services.stream().anyMatch(s -> id.equalsIgnoreCase(s.getServiceId()));
     }
 
     private void validateExpectedManifest(ServiceConfig service, Path root) {

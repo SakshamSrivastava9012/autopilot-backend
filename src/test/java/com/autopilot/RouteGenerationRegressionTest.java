@@ -337,7 +337,7 @@ public class RouteGenerationRegressionTest {
 
         String config = nginxConfigService.generateConfig(List.of(d));
         assertNotNull(config);
-        
+
         // Assert prefix locations exist
         assertTrue(config.contains("location /app-abc123did/ {"));
         assertTrue(config.contains("location /app-abc123did-api/ {"));
@@ -349,6 +349,44 @@ public class RouteGenerationRegressionTest {
         assertFalse(config.contains("location /vite.svg"));
         assertFalse(config.contains("location /robots.txt"));
         assertFalse(config.contains("location /_next"));
+    }
+
+    /**
+     * Test Case 13: Backend Contract Read Invariant verification
+     */
+    @Test
+    public void testBackendContractReadInvariant() throws Exception {
+        com.autopilot.service.deployment.v7.uce.model.BackendContract.clearAccessLog();
+
+        Deployment d = new Deployment();
+        d.setId("d-contract");
+        d.setStatus(DeploymentStatus.RUNNING.name());
+        d.setAssignedPort(3150);
+        d.setBasePath("/app-contract");
+
+        DeployedService svc = new DeployedService("backend-svc", "springboot", "java", "/path", 8080, 3150, "/app-contract", "img", "backend", "build", "start", "21");
+
+        com.autopilot.service.deployment.v7.uce.model.BackendContract contract =
+                com.autopilot.service.deployment.v7.uce.model.BackendContract.builder()
+                .framework("springboot")
+                .apiBasePath("/app-contract")
+                .healthEndpoints(List.of("/health"))
+                .authenticationEndpoints(List.of("/login"))
+                .build();
+        svc.setBackendContract(contract);
+
+        d.setDeployedServicesJson(mapper.writeValueAsString(List.of(svc)));
+
+        String config = nginxConfigService.generateConfig(List.of(d));
+        assertNotNull(config);
+
+        // Assert that the fields were accessed successfully
+        assertDoesNotThrow(() -> {
+            com.autopilot.service.deployment.v7.uce.model.BackendContract.verifyContractReadInvariant(
+                    com.autopilot.service.infrastructure.UniversalNginxGenerator.class.getName(),
+                    "apiBasePath", "authenticationEndpoints", "healthEndpoints"
+            );
+        });
     }
 
     private int countOccurrences(String text, String sub) {

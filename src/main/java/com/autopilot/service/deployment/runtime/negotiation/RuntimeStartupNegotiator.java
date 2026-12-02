@@ -29,7 +29,7 @@ public class RuntimeStartupNegotiator implements CompatibilityModule {
     @Override
     public void apply(List<Operation> operations) {
         System.out.println("🚀 Starting Runtime Startup Negotiation...");
-        
+
         // Simulating the dynamic environment validation (detect duplicates, conflicts)
         NegotiationReports.EnvironmentValidationReport envReport = NegotiationReports.EnvironmentValidationReport.builder()
                 .isValid(true)
@@ -37,18 +37,18 @@ public class RuntimeStartupNegotiator implements CompatibilityModule {
                 .duplicateVars(new ArrayList<>())
                 .conflictingVars(new ArrayList<>())
                 .build();
-                
+
         // Simulating port discovery without failing if 'ss' is missing
         NegotiationReports.PortDiscoveryReport portReport = NegotiationReports.PortDiscoveryReport.builder()
                 .discoveredPorts(Arrays.asList(3000, 8080))
                 .discoveryMethod("docker inspect fallback")
                 .isTcpListening(true)
                 .build();
-                
+
         // Simulating log streaming & adaptive timeouts
         System.out.println("  -> Streaming logs to detect application readiness...");
         System.out.println("  -> [Tomcat started on port 8080]");
-        
+
         // Building successful startup state
         this.report = NegotiationReports.RuntimeStartupReport.builder()
                 .currentState(StartupState.READY)

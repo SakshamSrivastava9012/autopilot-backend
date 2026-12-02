@@ -1,0 +1,125 @@
+.config-intel-container {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.config-intel-banner {
+  background: #F5F5F7;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+}
+
+.intel-banner-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: #EFF6FF;
+  color: #0071E3;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-bottom: 16px;
+  border: 1px solid rgba(0, 113, 227, 0.2);
+}
+
+.intel-banner-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+}
+
+.intel-banner-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.intel-stat-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #86868B;
+  font-weight: 600;
+}
+
+.intel-stat-val {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #1D1D1F;
+}
+
+.config-intel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+
+@media (max-width: 768px) {
+  .config-intel-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.intel-card-wide {
+  grid-column: span 2;
+}
+
+@media (max-width: 768px) {
+  .intel-card-wide {
+    grid-column: span 1;
+  }
+}
+
+.intel-card-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.intel-icon {
+  color: #1D1D1F;
+}
+
+.intel-icon.success { color: #1F883D; }
+.intel-icon.cyan { color: #0071E3; }
+
+.intel-card-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #1D1D1F;
+}
+
+.intel-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.intel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.intel-label {
+  font-size: 0.75rem;
+  color: #86868B;
+  font-weight: 500;
+}
+
+.intel-code {
+  font-family: var(--font-mono);
+  font-size: 0.825rem;
+  background: #F5F5F7;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  color: #1D1D1F;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  word-break: break-all;
+}

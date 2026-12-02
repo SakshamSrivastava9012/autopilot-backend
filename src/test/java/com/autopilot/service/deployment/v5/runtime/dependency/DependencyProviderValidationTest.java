@@ -176,7 +176,20 @@ class DependencyProviderValidationTest {
     @Test
     @DisplayName("ExecutionGraph Topological Sort — DOCKER_RUNTIME validation node depends on dependency node")
     void testExecutionGraphTopologyForDockerRuntime() {
-        RuntimeContext context = new RuntimeContext("dep-1", DeploymentManifest.builder().build(), Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), null);
+        DeploymentManifest manifest = DeploymentManifest.builder()
+                .deploymentId("test-dep")
+                .application("test-app")
+                .services(List.of(com.autopilot.dto.ServiceDescriptor.builder()
+                        .serviceId("svc-1")
+                        .displayName("svc-1")
+                        .role(com.autopilot.dto.ServiceRole.API)
+                        .build()))
+                .routes(Collections.emptyList())
+                .volumes(Collections.emptyList())
+                .networks(Collections.emptyList())
+                .assets(Collections.emptyList())
+                .buildValidated();
+        RuntimeContext context = new RuntimeContext("dep-1", manifest, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), null);
         context.putResolvedObject("TargetProvider", "DOCKER_RUNTIME");
 
         DependencyValidationModuleV5 validationModule = new DependencyValidationModuleV5(validator);
@@ -208,7 +221,20 @@ class DependencyProviderValidationTest {
     @Test
     @DisplayName("ExecutionGraph Topological Sort — EXISTING_EXTERNAL validation node runs BEFORE dependency node")
     void testExecutionGraphTopologyForExistingExternal() {
-        RuntimeContext context = new RuntimeContext("dep-2", DeploymentManifest.builder().build(), Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), null);
+        DeploymentManifest manifest = DeploymentManifest.builder()
+                .deploymentId("test-dep-2")
+                .application("test-app")
+                .services(List.of(com.autopilot.dto.ServiceDescriptor.builder()
+                        .serviceId("svc-2")
+                        .displayName("svc-2")
+                        .role(com.autopilot.dto.ServiceRole.API)
+                        .build()))
+                .routes(Collections.emptyList())
+                .volumes(Collections.emptyList())
+                .networks(Collections.emptyList())
+                .assets(Collections.emptyList())
+                .buildValidated();
+        RuntimeContext context = new RuntimeContext("dep-2", manifest, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(), null);
         context.putResolvedObject("TargetProvider", "EXISTING_EXTERNAL");
 
         DependencyValidationModuleV5 validationModule = new DependencyValidationModuleV5(validator);

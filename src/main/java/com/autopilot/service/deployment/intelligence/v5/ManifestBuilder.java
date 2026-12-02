@@ -31,9 +31,11 @@ public class ManifestBuilder {
         List<ServiceDescriptor> services = model.getServices().stream()
                 .map(svc -> ServiceDescriptor.builder()
                         .id(svc.getServiceId())
+                        .serviceId(svc.getServiceId())
                         .name(svc.getName())
+                        .displayName(svc.getName())
                         .language(svc.getLanguage())
-                        .framework(svc.getFramework())
+                        .type(svc.getFramework())
                         .serviceRoot(svc.getRoot())
                         .role(svc.getRole() != null ? ServiceRole.valueOf(svc.getRole()) : null)
                         .dockerfile(svc.isDockerfileExists() ? svc.getDockerfilePath() : null)
@@ -57,12 +59,43 @@ public class ManifestBuilder {
         // ─── Map V5 dependencies to database descriptor (legacy compat) ──
         DatabaseDescriptor database = null;
         if (!model.getDependencies().isEmpty()) {
-            DependencyDefinition primary = model.getDependencies().get(0);
-            database = DatabaseDescriptor.builder()
-                    .engine(primary.getType())
-                    .provider(primary.getDetectedProvider() != null ? primary.getDetectedProvider() : "UNKNOWN")
-                    .requiresProvisioning(true)
-                    .build();
+            DependencyDefinition primary = model.getDependencies().stream()
+                    .filter(d -> d.getType().equalsIgnoreCase("sqlite") || d.getType().equalsIgnoreCase("mysql") || d.getType().equalsIgnoreCase("postgres") || d.getType().equalsIgnoreCase("mongodb"))
+                    .findFirst()
+                    .orElse(model.getDependencies().get(0));
+
+            if ("sqlite".equalsIgnoreCase(primary.getType())) {
+                String detectedPath = primary.getConnectionHint(); // Relative path to database file
+                if (detectedPath == null || detectedPath.isBlank()) {
+                    detectedPath = "data/database.sqlite";
+                }
+
+                String mountPath = "/app/data";
+                if (detectedPath.contains("/")) {
+                    int lastSlash = detectedPath.lastIndexOf('/');
+                    mountPath = "/app/" + detectedPath.substring(0, lastSlash);
+                }
+
+                String volumeName = "deployrix-db-" + deploymentId;
+
+                database = DatabaseDescriptor.builder()
+                        .engine("SQLITE")
+                        .provider("LOCAL_VOLUME")
+                        .requiresProvisioning(true)
+                        .databaseType("SQLITE")
+                        .persistenceStrategy("LOCAL_VOLUME")
+                        .volumeName(volumeName)
+                        .mountPath(mountPath)
+                        .storageDriver("local")
+                        .connectionString("sqlite:///" + mountPath + "/" + (detectedPath.contains("/") ? detectedPath.substring(detectedPath.lastIndexOf('/') + 1) : detectedPath))
+                        .build();
+            } else {
+                database = DatabaseDescriptor.builder()
+                        .engine(primary.getType())
+                        .provider(primary.getDetectedProvider() != null ? primary.getDetectedProvider() : "UNKNOWN")
+                        .requiresProvisioning(true)
+                        .build();
+            }
         }
 
         // ─── Build RuntimeReports map for dashboard ───────────
@@ -76,11 +109,24 @@ public class ManifestBuilder {
                 .deploymentId(deploymentId)
                 .application(model.getRepositoryUrl())
                 .services(services)
+                .routes(new ArrayList<>())
+                .volumes(new ArrayList<>())
+                .networks(new ArrayList<>())
                 .assets(assets)
                 .capabilities(capabilities)
                 .database(database)
                 .runtimeReports(runtimeReports)
-                .build();
+                .buildValidated();
+
+        if (database != null && "SQLITE".equalsIgnoreCase(database.getEngine())) {
+            manifest = manifest.toBuilder()
+                    .databaseType("SQLITE")
+                    .persistenceStrategy("LOCAL_VOLUME")
+                    .volumeName(database.getVolumeName())
+                    .mountPath(database.getMountPath())
+                    .storageDriver(database.getStorageDriver())
+                    .buildValidated();
+        }
 
         System.out.println("✅ Deployment Manifest built. Services: " + services.size()
                 + ", Assets: " + assets.size()

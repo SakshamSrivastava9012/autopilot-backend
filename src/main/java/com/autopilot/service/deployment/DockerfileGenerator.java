@@ -72,6 +72,7 @@ public class DockerfileGenerator {
         }
 
         Files.createDirectories(servicePath);
+        generateDockerIgnore(servicePath);
         Path dockerfilePath = servicePath.resolve("Dockerfile");
 
         System.out.println("📝 Writing Dockerfile to: " + dockerfilePath);
@@ -81,6 +82,42 @@ public class DockerfileGenerator {
 
         try (FileWriter writer = new FileWriter(dockerfilePath.toFile())) {
             writer.write(dockerfile);
+        }
+    }
+
+    private void generateDockerIgnore(Path serviceDir) {
+        Path ignoreFile = serviceDir.resolve(".dockerignore");
+        List<String> lines = List.of(
+            ".git",
+            ".github",
+            ".gitlab",
+            ".idea",
+            ".vscode",
+            "coverage",
+            "tests",
+            "docs",
+            "README",
+            "README.md",
+            "screenshots",
+            "examples",
+            "node_modules",
+            "target",
+            "build",
+            "dist",
+            "tmp",
+            "cache",
+            "__pycache__",
+            ".venv",
+            "venv",
+            ".env",
+            "*.log",
+            "*.tmp"
+        );
+        try {
+            Files.write(ignoreFile, lines);
+            System.out.println("✅ Generated optimized .dockerignore at: " + ignoreFile);
+        } catch (Exception e) {
+            System.err.println("⚠️ Failed to generate .dockerignore: " + e.getMessage());
         }
     }
 
@@ -103,18 +140,43 @@ public class DockerfileGenerator {
             else if (runtime.contains("PYTHON")) rt = RuntimeType.PYTHON;
             else if (runtime.contains("GO")) rt = RuntimeType.GO_BINARY;
             else if (runtime.contains("RUST")) rt = RuntimeType.RUST_BINARY;
-        } else {
-            String lang = service.getLanguage() != null ? service.getLanguage().toLowerCase() : "";
-            if (lang.contains("java")) rt = RuntimeType.JAVA_JAR;
-            else if (lang.contains("javascript") || lang.contains("node") || lang.contains("typescript")) {
-                rt = RuntimeType.NODE_SERVER;
-            } else if (lang.contains("python")) rt = RuntimeType.PYTHON;
-            else if (lang.contains("go")) rt = RuntimeType.GO_BINARY;
-            else if (lang.contains("rust")) rt = RuntimeType.RUST_BINARY;
+        }
+
+        if (rt == RuntimeType.GENERIC) {
+            String framework = service.getFramework() != null ? service.getFramework().toLowerCase() : "";
+            if (framework.contains("react") || framework.contains("vue") || framework.contains("angular")
+                    || framework.contains("astro") || framework.contains("gatsby") || framework.contains("solidjs")
+                    || framework.contains("preact") || framework.contains("lit") || framework.contains("static")) {
+                rt = RuntimeType.STATIC;
+            } else {
+                String lang = service.getLanguage() != null ? service.getLanguage().toLowerCase() : "";
+                if (lang.contains("javascript") || lang.contains("node") || lang.contains("typescript")) {
+                    rt = RuntimeType.NODE_SERVER;
+                } else if (lang.contains("java")) {
+                    rt = RuntimeType.JAVA_JAR;
+                } else if (lang.contains("python")) {
+                    rt = RuntimeType.PYTHON;
+                } else if (lang.contains("go")) {
+                    rt = RuntimeType.GO_BINARY;
+                } else if (lang.contains("rust")) {
+                    rt = RuntimeType.RUST_BINARY;
+                }
+            }
         }
 
         PackageManager pm = PackageManager.NONE;
-        if (service.getDeploymentManifest() != null && service.getDeploymentManifest().getPackageManager() != null) {
+        if (service.getPythonRuntimeContext() != null && service.getPythonRuntimeContext().getResolvedDependencyManager() != null) {
+            String manager = service.getPythonRuntimeContext().getResolvedDependencyManager().toUpperCase();
+            if ("PIPENV".equals(manager) || "PYPROJECT".equals(manager) || "UV".equals(manager)) {
+                pm = PackageManager.PIP;
+            } else {
+                try {
+                    pm = PackageManager.valueOf(manager);
+                } catch (Exception ignored) {
+                    pm = PackageManager.PIP;
+                }
+            }
+        } else if (service.getDeploymentManifest() != null && service.getDeploymentManifest().getPackageManager() != null) {
             try {
                 pm = PackageManager.valueOf(service.getDeploymentManifest().getPackageManager().toUpperCase());
             } catch (Exception ignored) {}
@@ -142,6 +204,7 @@ public class DockerfileGenerator {
                 .defaultRuntimeVersion(service.getRuntimeVersion())
                 .dockerfileExists(service.isDockerfileExists())
                 .basePath(service.getBasePath())
+                .environmentVariables(service.getPythonRuntimeContext() != null ? service.getPythonRuntimeContext().getEnvironment() : null)
                 .build();
         metadata.validate();
         return metadata;

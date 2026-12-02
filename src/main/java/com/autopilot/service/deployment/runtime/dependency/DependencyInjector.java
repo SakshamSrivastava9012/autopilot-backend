@@ -12,10 +12,10 @@ public class DependencyInjector {
             Map<String, String> existingEnv
     ) {
         System.out.println("💉 Generating & Sanitizing Payload for: " + contract.getProvider() + " (Style: " + style + ")");
-        
+
         Map<String, String> result = new LinkedHashMap<>(existingEnv);
         Map<String, String> injected = new HashMap<>();
-        
+
         String provider = contract.getProvider();
         String host = contract.getHost();
         String port = String.valueOf(contract.getPort());
@@ -28,80 +28,84 @@ public class DependencyInjector {
         if ("SPRING_DATASOURCE".equalsIgnoreCase(style) || "SPRING_BOOT".equalsIgnoreCase(style)) {
             if ("MYSQL".equalsIgnoreCase(provider) || "MARIADB".equalsIgnoreCase(provider)) {
                 RuntimeDatabaseConfiguration config = RuntimeDatabaseConfigRegistry.getOrCreate("mysql", database);
-                
+
                 // Use ApplicationRuntimeInjector (Requirement 5)
                 ApplicationRuntimeInjector appInjector = new ApplicationRuntimeInjector(config);
                 Map<String, String> springVars = appInjector.createSpringEnvironmentVariables("mysql");
                 injected.putAll(springVars);
-                
+
                 // Use EnvironmentVariableInjector (Requirement 3)
                 EnvironmentVariableInjector envInjector = new EnvironmentVariableInjector(config);
                 Map<String, String> envVars = envInjector.createEnvironmentVariables("mysql");
-                
+
                 injected.put("MYSQL_DATABASE", config.databaseName());
                 injected.put("MYSQL_USER", config.username());
                 injected.put("MYSQL_PASSWORD", config.password());
                 injected.put("MYSQL_ROOT_PASSWORD", config.rootPassword());
-                
+
                 // Validation (Requirement 6)
                 if (!config.username().equals(username) || !config.password().equals(password) || !config.databaseName().equals(database)) {
                     throw new RuntimeConfigurationMismatchException(
                         "Runtime Configuration Mismatch: Spring Boot (" + username + "/" + database + ") vs MySQL DB (" + config.username() + "/" + config.databaseName() + ")"
                     );
                 }
-                
+
                 // Diagnostics (Requirement 7)
                 Diagnostics diagnostics = new Diagnostics(config);
                 diagnostics.printDiagnostics("mysql", "DependencyInjector");
-                
+
                 // Health & Wait engines (Requirement 3)
                 new HealthEngine(config).checkHealth();
-                new WaitEngine(config).waitForReady();
+                new WaitEngine(com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContext.forDatabase(config, "mysql")).waitForReady();
             } else if ("POSTGRESQL".equalsIgnoreCase(provider) || "POSTGRES".equalsIgnoreCase(provider)) {
                 RuntimeDatabaseConfiguration config = RuntimeDatabaseConfigRegistry.getOrCreate("postgres", database);
-                
+
                 ApplicationRuntimeInjector appInjector = new ApplicationRuntimeInjector(config);
                 Map<String, String> springVars = appInjector.createSpringEnvironmentVariables("postgres");
                 injected.putAll(springVars);
-                
+
                 EnvironmentVariableInjector envInjector = new EnvironmentVariableInjector(config);
                 Map<String, String> envVars = envInjector.createEnvironmentVariables("postgres");
-                
+
                 if (!config.username().equals(username) || !config.password().equals(password) || !config.databaseName().equals(database)) {
                     throw new RuntimeConfigurationMismatchException(
                         "Runtime Configuration Mismatch: Spring Boot (" + username + "/" + database + ") vs Postgres DB (" + config.username() + "/" + config.databaseName() + ")"
                     );
                 }
-                
+
                 Diagnostics diagnostics = new Diagnostics(config);
                 diagnostics.printDiagnostics("postgres", "DependencyInjector");
-                
+
                 new HealthEngine(config).checkHealth();
-                new WaitEngine(config).waitForReady();
+                new WaitEngine(com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContext.forDatabase(config, "postgres")).waitForReady();
             } else if ("MONGO".equalsIgnoreCase(provider) || "MONGODB".equalsIgnoreCase(provider)) {
                 RuntimeDatabaseConfiguration config = RuntimeDatabaseConfigRegistry.getOrCreate("mongodb", database);
-                
+
                 ApplicationRuntimeInjector appInjector = new ApplicationRuntimeInjector(config);
                 Map<String, String> springVars = appInjector.createSpringEnvironmentVariables("mongo");
                 injected.put("SPRING_DATA_MONGODB_URI", springVars.get("SPRING_DATASOURCE_URL"));
-                
+
                 EnvironmentVariableInjector envInjector = new EnvironmentVariableInjector(config);
                 Map<String, String> envVars = envInjector.createEnvironmentVariables("mongo");
-                
+
                 if (!config.username().equals(username) || !config.password().equals(password) || !config.databaseName().equals(database)) {
                     throw new RuntimeConfigurationMismatchException(
                         "Runtime Configuration Mismatch: Spring Boot (" + username + "/" + database + ") vs Mongo DB (" + config.username() + "/" + config.databaseName() + ")"
                     );
                 }
-                
+
                 Diagnostics diagnostics = new Diagnostics(config);
                 diagnostics.printDiagnostics("mongodb", "DependencyInjector");
-                
+
                 new HealthEngine(config).checkHealth();
-                new WaitEngine(config).waitForReady();
+                new WaitEngine(com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContext.forDatabase(config, "mongodb")).waitForReady();
             } else if ("REDIS".equalsIgnoreCase(provider)) {
                 injected.put("SPRING_DATA_REDIS_HOST", host);
                 injected.put("SPRING_DATA_REDIS_PORT", port);
+            } else if ("SQLITE".equalsIgnoreCase(provider)) {
+                String path = uri.replace("sqlite://", "");
+                injected.put("SPRING_DATASOURCE_URL", "jdbc:sqlite:" + path);
+                injected.put("SPRING_DATASOURCE_DRIVER_CLASS_NAME", "org.sqlite.JDBC");
             }
         } else if ("QUARKUS".equalsIgnoreCase(style)) {
             if ("MYSQL".equalsIgnoreCase(provider) || "POSTGRESQL".equalsIgnoreCase(provider)) {
@@ -137,7 +141,7 @@ public class DependencyInjector {
 
         // 2. Sanitization: remove conflicting / duplicate / wrong provider variables
         Set<String> keysToRemove = new HashSet<>();
-        
+
         if ("SPRING_DATASOURCE".equalsIgnoreCase(style) || "SPRING_BOOT".equalsIgnoreCase(style)) {
             // Remove non-spring database vars
             keysToRemove.addAll(Arrays.asList(

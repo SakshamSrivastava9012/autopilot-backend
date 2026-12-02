@@ -21,6 +21,7 @@ import java.util.*;
  *   Kafka      → bootstrap.servers
  *   RabbitMQ   → amqp://
  *   OpenSearch  → https://
+ *   SQLite     → sqlite:///
  *
  * NEVER cross-maps protocols (e.g. MongoDB must NEVER produce jdbc:mysql://).
  *
@@ -47,9 +48,17 @@ public class RuntimeConnectionResolver {
                 ? credentials.getUri()
                 : buildNativeProtocolUri(depId, host, port, user, pass, db);
 
+        if (id.contains("sqlite") || "sqlite".equalsIgnoreCase(dependency.getProvider())) {
+            String mountPath = dependency.getRuntimeMetadata() != null ? dependency.getRuntimeMetadata().get("mountPath") : "/app/data";
+            String dbPath = dependency.getRuntimeMetadata() != null ? dependency.getRuntimeMetadata().get("databasePath") : "database.sqlite";
+            if (dbPath == null) dbPath = "database.sqlite";
+            String dbFileName = dbPath.contains("/") ? dbPath.substring(dbPath.lastIndexOf('/') + 1) : dbPath;
+            uri = "sqlite:///" + mountPath + "/" + dbFileName;
+        }
+
         // Enforce BUG 2 rules: Mongo must ONLY produce mongodb:// or mongodb+srv://. Never JDBC.
-        if (depId.toLowerCase().contains("mongo") || 
-            (dependency.getDependencyType() == com.autopilot.service.deployment.v5.runtime.dependency.contract.RuntimeDependencyType.NOSQL_DATABASE 
+        if (depId.toLowerCase().contains("mongo") ||
+            (dependency.getDependencyType() == com.autopilot.service.deployment.v5.runtime.dependency.contract.RuntimeDependencyType.NOSQL_DATABASE
              && dependency.getProvider() != null && dependency.getProvider().toLowerCase().contains("mongo"))) {
             if (uri == null || uri.startsWith("jdbc:") || !uri.startsWith("mongodb")) {
                 uri = buildNativeProtocolUri(depId, host, port, user, pass, db);
@@ -57,7 +66,7 @@ public class RuntimeConnectionResolver {
         }
 
         // Discover protocol from dependency ID
-        String protocol = id.contains("mysql") ? "mysql" : (id.contains("mongo") ? "mongodb" : (id.contains("redis") ? "redis" : "postgresql"));
+        String protocol = id.contains("mysql") ? "mysql" : (id.contains("mongo") ? "mongodb" : (id.contains("redis") ? "redis" : (id.contains("sqlite") ? "sqlite" : "postgresql")));
         String depType = dependency.getDependencyType() != null ? dependency.getDependencyType().name() : "SQL_DATABASE";
 
         return RuntimeConnectionContract.builder()
@@ -109,6 +118,9 @@ public class RuntimeConnectionResolver {
                 ? user + (pass != null && !pass.isEmpty() ? ":" + pass : "") + "@"
                 : "";
 
+        if (id.contains("sqlite")) {
+            return "sqlite:////app/data/database.sqlite";
+        }
         if (id.contains("mysql") || id.contains("mariadb")) {
             return "jdbc:mysql://" + host + ":" + port + "/" + db;
         }
@@ -145,6 +157,7 @@ public class RuntimeConnectionResolver {
         if (depId == null) return 5432;
         String id = depId.toLowerCase();
 
+        if (id.contains("sqlite")) return -1;
         if (id.contains("mysql") || id.contains("mariadb")) return 3306;
         if (id.contains("postgres") || id.contains("pg") || id.contains("rds")) return 5432;
         if (id.contains("mongo")) return 27017;

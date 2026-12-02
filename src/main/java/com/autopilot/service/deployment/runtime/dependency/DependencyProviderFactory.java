@@ -12,7 +12,7 @@ public class DependencyProviderFactory {
         System.out.println("[TRACE] Class: com.autopilot.service.deployment.runtime.dependency.DependencyProviderFactory");
         System.out.println("[TRACE] Object received: type=" + type + ", databaseName=" + databaseName);
         String dbType = type.toLowerCase();
-        
+
         if ("mysql".equals(dbType) || "mariadb".equals(dbType)) {
             RuntimeDatabaseConfiguration config = RuntimeDatabaseConfigRegistry.getOrCreate("mysql", databaseName);
             DependencyProvider provider = new MySqlDependencyProvider(config);

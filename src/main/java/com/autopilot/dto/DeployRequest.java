@@ -1,9 +1,9 @@
 package com.autopilot.dto;
 
-import lombok.Data;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.Map;
 
-@Data
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class DeployRequest {
 
     private String repoUrl;
@@ -31,4 +31,43 @@ public class DeployRequest {
     private Map<String, String> envVars;
 
     private String instanceTypeOverride;
+
+    public String getRepoUrl() { return repoUrl; }
+    public void setRepoUrl(String repoUrl) { this.repoUrl = repoUrl; }
+
+    public String getBranch() { return branch; }
+    public void setBranch(String branch) { this.branch = branch; }
+
+    public String getProjectName() { return projectName; }
+    public void setProjectName(String projectName) { this.projectName = projectName; }
+
+    public String getDeploymentMode() { return deploymentMode; }
+    public void setDeploymentMode(String deploymentMode) { this.deploymentMode = deploymentMode; }
+
+    public String getBuildCommand() { return buildCommand; }
+    public void setBuildCommand(String buildCommand) { this.buildCommand = buildCommand; }
+
+    public String getStartCommand() { return startCommand; }
+    public void setStartCommand(String startCommand) { this.startCommand = startCommand; }
+
+    public Integer getPort() { return port; }
+    public void setPort(Integer port) { this.port = port; }
+
+    public String getEnvironment() { return environment; }
+    public void setEnvironment(String environment) { this.environment = environment; }
+
+    public Integer getExpectedUsers() { return expectedUsers; }
+    public void setExpectedUsers(Integer expectedUsers) { this.expectedUsers = expectedUsers; }
+
+    public String getAwsRoleArn() { return awsRoleArn; }
+    public void setAwsRoleArn(String awsRoleArn) { this.awsRoleArn = awsRoleArn; }
+
+    public String getAwsRegion() { return awsRegion; }
+    public void setAwsRegion(String awsRegion) { this.awsRegion = awsRegion; }
+
+    public Map<String, String> getEnvVars() { return envVars; }
+    public void setEnvVars(Map<String, String> envVars) { this.envVars = envVars; }
+
+    public String getInstanceTypeOverride() { return instanceTypeOverride; }
+    public void setInstanceTypeOverride(String instanceTypeOverride) { this.instanceTypeOverride = instanceTypeOverride; }
 }

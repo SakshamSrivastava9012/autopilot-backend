@@ -797,4 +797,45 @@ public class V58UniversalDeploymentVerificationTest {
         assertTrue(progressLogs.stream().anyMatch(l -> l.contains("Health HTTP Status: 502")));
         assertTrue(progressLogs.stream().anyMatch(l -> l.contains("Health HTTP Status: 200")));
     }
+
+    @Test
+    @DisplayName("Verify ImmutableEnvironmentContract immutability and mutation tracking")
+    void testImmutableEnvironmentContract() {
+        java.util.Map<String, String> originalEnv = new java.util.HashMap<>();
+        originalEnv.put("ALLOWED_HOSTS", "15.207.85.110,localhost,127.0.0.1");
+        originalEnv.put("DEBUG", "False");
+
+        com.autopilot.service.deployment.configurer.ImmutableEnvironmentContract contract =
+                com.autopilot.service.deployment.configurer.ImmutableEnvironmentContract.freeze(originalEnv, "django");
+
+        assertNotNull(contract);
+        assertEquals("15.207.85.110,localhost,127.0.0.1", contract.getEnvironment().get("ALLOWED_HOSTS"));
+
+        // Mutation attempt should throw EnvironmentMutationException
+        assertThrows(com.autopilot.service.deployment.configurer.EnvironmentMutationException.class, () -> {
+            contract.getEnvironment().put("ALLOWED_HOSTS", "*");
+        });
+
+        assertThrows(com.autopilot.service.deployment.configurer.EnvironmentMutationException.class, () -> {
+            contract.getEnvironment().remove("DEBUG");
+        });
+
+        assertThrows(com.autopilot.service.deployment.configurer.EnvironmentMutationException.class, () -> {
+            contract.getEnvironment().clear();
+        });
+
+        // Verification of flags
+        List<String> goodFlags = List.of("-e DEBUG='False'", "-e ALLOWED_HOSTS='15.207.85.110,localhost,127.0.0.1'");
+        assertDoesNotThrow(() -> contract.verifyInFlags(goodFlags, "TestStage"));
+
+        List<String> badFlags = List.of("-e DEBUG='False'", "-e ALLOWED_HOSTS='*'");
+        assertThrows(com.autopilot.service.deployment.configurer.EnvironmentMutationException.class, () -> {
+            contract.verifyInFlags(badFlags, "TestStage");
+        });
+
+        List<String> missingFlags = List.of("-e DEBUG='False'");
+        assertThrows(com.autopilot.service.deployment.configurer.EnvironmentMutationException.class, () -> {
+            contract.verifyInFlags(missingFlags, "TestStage");
+        });
+    }
 }

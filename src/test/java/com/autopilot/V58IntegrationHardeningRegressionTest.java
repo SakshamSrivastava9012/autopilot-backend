@@ -10,6 +10,7 @@ import com.autopilot.service.infrastructure.ec2.ObservedState;
 import com.autopilot.service.infrastructure.ec2.RuntimeStateObserver;
 import com.autopilot.service.infrastructure.ec2.StatefulWaitEngine;
 import com.autopilot.service.deployment.v5.runtime.contract.RuntimeContext;
+import com.autopilot.service.deployment.v5.runtime.contract.RuntimeExecutionContract;
 import com.autopilot.service.deployment.v5.runtime.contract.ExecutionResult;
 import com.autopilot.service.deployment.v5.runtime.startup.snapshot.RuntimeLifecycleSnapshot;
 import com.autopilot.service.deployment.v5.runtime.startup.report.StartupReports;
@@ -37,13 +38,30 @@ public class V58IntegrationHardeningRegressionTest {
         RuntimeContext ctx = mock(RuntimeContext.class);
         when(ctx.getDeploymentId()).thenReturn("4fd2-40e6-bee4-a88c48c02b4f");
 
-        DeploymentManifest manifest = new DeploymentManifest();
-        ServiceDescriptor service = new ServiceDescriptor();
-        service.setId("my-spring-service");
-        service.setName("my-spring-service");
-        service.setFramework("SPRING_BOOT");
-        service.setRole(ServiceRole.API);
-        manifest.setServices(List.of(service));
+        RuntimeExecutionContract contract = RuntimeExecutionContract.builder()
+                .resolvedExecutable("java")
+                .workingDirectory("/app")
+                .framework("SPRING_BOOT")
+                .build();
+
+        ServiceDescriptor service = ServiceDescriptor.builder()
+                .serviceId("my-spring-service")
+                .displayName("my-spring-service")
+                .id("my-spring-service")
+                .name("my-spring-service")
+                .role(ServiceRole.API)
+                .runtimeExecutionContract(contract)
+                .build();
+
+        DeploymentManifest manifest = DeploymentManifest.builder()
+                .deploymentId("4fd2-40e6-bee4-a88c48c02b4f")
+                .application("my-app")
+                .services(List.of(service))
+                .routes(List.of())
+                .volumes(List.of())
+                .networks(List.of())
+                .assets(List.of())
+                .buildValidated();
 
         when(ctx.getDeploymentManifest()).thenReturn(manifest);
 
@@ -63,7 +81,7 @@ public class V58IntegrationHardeningRegressionTest {
         StartupReports.StartupReport startupReport = StartupReports.StartupReport.builder()
                 .logs(List.of("Container started successfully"))
                 .build();
-        
+
         when(dummyResult.getContainerId()).thenReturn("app-container-123");
         when(dummyResult.getSnapshot()).thenReturn(snapshot);
         when(dummyResult.getStartupReport()).thenReturn(startupReport);
@@ -275,5 +293,207 @@ public class V58IntegrationHardeningRegressionTest {
         assertTrue(progressLogs.stream().anyMatch(l -> l.contains("Restart Count:   4")));
         assertTrue(progressLogs.stream().anyMatch(l -> l.contains("Docker Health:   unhealthy")));
         assertTrue(progressLogs.stream().anyMatch(l -> l.contains("Exit Code:       1")));
+    }
+
+    @Test
+    @DisplayName("SSMDeployService wraps collectstatic commands with non-fatal sh -c '... || true'")
+    void testSSMDeployServiceCollectStaticNonFatal() throws Exception {
+        SsmClient ssmClient = mock(SsmClient.class);
+        StrategyResolver resolver = mock(StrategyResolver.class);
+        com.autopilot.service.deployment.validation.FrameworkStrategy strategy = mock(com.autopilot.service.deployment.validation.FrameworkStrategy.class);
+        when(strategy.logReadinessMarkers()).thenReturn(List.of("Started"));
+        when(strategy.logCrashMarkers()).thenReturn(List.of("Exception"));
+        when(strategy.healthEndpoints()).thenReturn(List.of("/"));
+        when(strategy.criticalEnvVars()).thenReturn(List.of());
+        when(strategy.startupTimeout()).thenReturn(30);
+        when(resolver.resolve(any())).thenReturn(strategy);
+
+        SSMDeployService ssmDeployService = new SSMDeployService(resolver) {
+            @Override
+            protected SsmClient buildSsmClient(AwsCredentialsDto creds, String region) {
+                return ssmClient;
+            }
+        };
+
+        // Mock describeInstanceInformation to bypass waitForSSM loop immediately
+        when(ssmClient.describeInstanceInformation(any(DescribeInstanceInformationRequest.class))).thenReturn(
+                DescribeInstanceInformationResponse.builder()
+                        .instanceInformationList(InstanceInformation.builder()
+                                .pingStatus(PingStatus.ONLINE)
+                                .build())
+                        .build()
+        );
+
+        List<String> capturedCommands = new ArrayList<>();
+        when(ssmClient.sendCommand(any(SendCommandRequest.class))).thenAnswer(invocation -> {
+            SendCommandRequest req = invocation.getArgument(0);
+            String cmd = req.parameters().get("commands").get(0);
+            capturedCommands.add(cmd);
+            String cmdId = "cmd-generic";
+            if (cmd.contains("docker inspect")) {
+                cmdId = "cmd-inspect";
+            }
+            return SendCommandResponse.builder()
+                    .command(Command.builder().commandId(cmdId).build())
+                    .build();
+        });
+
+        when(ssmClient.getCommandInvocation(any(GetCommandInvocationRequest.class))).thenAnswer(invocation -> {
+            GetCommandInvocationRequest req = invocation.getArgument(0);
+            String cmdId = req.commandId();
+            String stdout = "SUCCESS";
+            if ("cmd-inspect".equals(cmdId)) {
+                stdout = "true;false;false;0;2026-07-04T00:00:00Z;;false;healthy;1234;0";
+            }
+            return GetCommandInvocationResponse.builder()
+                    .status(CommandInvocationStatus.SUCCESS)
+                    .standardOutputContent(stdout)
+                    .build();
+        });
+
+        RuntimeExecutionContract contract = RuntimeExecutionContract.builder()
+                .resolvedExecutable("python")
+                .workingDirectory("/app/src")
+                .framework("django")
+                .preStartCommands(List.of(
+                        List.of("python", "manage.py", "collectstatic", "--noinput")
+                ))
+                .build();
+
+        ssmDeployService.deployContainer(
+                "i-123",
+                "my-registry/my-app:latest",
+                8080,
+                8080,
+                "us-east-1",
+                null,
+                "dep-123",
+                List.of(),
+                List.of(),
+                msg -> {},
+                "my-app",
+                "django",
+                "/health",
+                "HTTP",
+                List.of(200),
+                20,
+                1,
+                null,
+                null,
+                contract
+        );
+
+        // Assert that the collectstatic command was wrapped with || true
+        boolean hasCollectStaticWithTrue = false;
+        for (String cmd : capturedCommands) {
+            if (cmd.contains("collectstatic") && cmd.contains("|| true") && cmd.contains("sh -c")) {
+                hasCollectStaticWithTrue = true;
+            }
+        }
+        assertTrue(hasCollectStaticWithTrue, "Expected collectstatic command to be wrapped with non-fatal '|| true' shell script wrapper");
+    }
+
+    @Test
+    @DisplayName("SSMDeployService executes fallback SQLite path detection and creates permissions step")
+    void testSSMDeployServiceSqliteSetupAndPermissions() throws Exception {
+        SsmClient ssmClient = mock(SsmClient.class);
+        StrategyResolver resolver = mock(StrategyResolver.class);
+        com.autopilot.service.deployment.validation.FrameworkStrategy strategy = mock(com.autopilot.service.deployment.validation.FrameworkStrategy.class);
+        when(strategy.logReadinessMarkers()).thenReturn(List.of("Started"));
+        when(strategy.logCrashMarkers()).thenReturn(List.of("Exception"));
+        when(strategy.healthEndpoints()).thenReturn(List.of("/"));
+        when(strategy.criticalEnvVars()).thenReturn(List.of());
+        when(strategy.startupTimeout()).thenReturn(30);
+        when(resolver.resolve(any())).thenReturn(strategy);
+
+        SSMDeployService ssmDeployService = new SSMDeployService(resolver) {
+            @Override
+            protected SsmClient buildSsmClient(AwsCredentialsDto creds, String region) {
+                return ssmClient;
+            }
+        };
+
+        // Mock describeInstanceInformation to bypass waitForSSM loop immediately
+        when(ssmClient.describeInstanceInformation(any(DescribeInstanceInformationRequest.class))).thenReturn(
+                DescribeInstanceInformationResponse.builder()
+                        .instanceInformationList(InstanceInformation.builder()
+                                .pingStatus(PingStatus.ONLINE)
+                                .build())
+                        .build()
+        );
+
+        List<String> capturedCommands = new ArrayList<>();
+        when(ssmClient.sendCommand(any(SendCommandRequest.class))).thenAnswer(invocation -> {
+            SendCommandRequest req = invocation.getArgument(0);
+            String cmd = req.parameters().get("commands").get(0);
+            capturedCommands.add(cmd);
+            String cmdId = "cmd-generic";
+            if (cmd.contains("docker inspect")) {
+                cmdId = "cmd-inspect";
+            }
+            return SendCommandResponse.builder()
+                    .command(Command.builder().commandId(cmdId).build())
+                    .build();
+        });
+
+        when(ssmClient.getCommandInvocation(any(GetCommandInvocationRequest.class))).thenAnswer(invocation -> {
+            GetCommandInvocationRequest req = invocation.getArgument(0);
+            String cmdId = req.commandId();
+            String stdout = "SUCCESS";
+            if ("cmd-inspect".equals(cmdId)) {
+                stdout = "true;false;false;0;2026-07-04T00:00:00Z;;false;healthy;1234;0";
+            }
+            return GetCommandInvocationResponse.builder()
+                    .status(CommandInvocationStatus.SUCCESS)
+                    .standardOutputContent(stdout)
+                    .build();
+        });
+
+        RuntimeExecutionContract contract = RuntimeExecutionContract.builder()
+                .resolvedExecutable("python")
+                .workingDirectory("/app/src")
+                .framework("django")
+                .build();
+
+        ssmDeployService.deployContainer(
+                "i-123",
+                "my-registry/my-app:latest",
+                8080,
+                8080,
+                "us-east-1",
+                null,
+                "dep-123",
+                List.of(),
+                List.of(),
+                msg -> {},
+                "my-app",
+                "django",
+                "/health",
+                "HTTP",
+                List.of(200),
+                20,
+                1,
+                null,
+                null,
+                contract
+        );
+
+        // Verify that the fallback detection mapped the volume: -v deployrix-db-dep-123:/app/data
+        boolean hasVolumeMapping = false;
+        for (String cmd : capturedCommands) {
+            if (cmd.contains("docker run") && cmd.contains("-v deployrix-db-dep-123:/app/data")) {
+                hasVolumeMapping = true;
+            }
+        }
+        assertTrue(hasVolumeMapping, "Expected fallback SQLite detection to add volume mapping -v deployrix-db-dep-123:/app/data");
+
+        // Verify that the SQLite database preparation command was executed
+        boolean hasSqlitePrepCmd = false;
+        for (String cmd : capturedCommands) {
+            if (cmd.contains("prepare SQLite database and permissions") || (cmd.contains("ln -sf") && cmd.contains("/app/data/db.sqlite3"))) {
+                hasSqlitePrepCmd = true;
+            }
+        }
+        assertTrue(hasSqlitePrepCmd, "Expected SQLite database/permissions preparation command to be generated and run");
     }
 }

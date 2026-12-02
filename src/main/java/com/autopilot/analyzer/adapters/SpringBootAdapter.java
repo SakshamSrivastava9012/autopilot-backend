@@ -29,7 +29,7 @@ public class SpringBootAdapter implements FrameworkAdapter {
     public DeploymentManifest generateManifest(Path workspace, List<String> relativeFiles, Map<String, String> envVars) {
         boolean isGradle = relativeFiles.stream().anyMatch(f -> f.endsWith("build.gradle"));
         String runtimeVersion = detectJavaVersion(workspace, relativeFiles);
-        
+
         String buildCmd = isGradle ? "./gradlew build -x test" : "./mvnw clean package -DskipTests";
         String startCmd = isGradle ? "java -jar build/libs/*.jar" : "java -jar target/*.jar";
         String outDir = isGradle ? "build/libs" : "target";

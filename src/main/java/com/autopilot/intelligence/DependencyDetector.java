@@ -41,7 +41,11 @@ public class DependencyDetector {
             ),
             "sqlite", List.of(
                     Pattern.compile("(?i)sqlite3?://"),
-                    Pattern.compile("(?i)jdbc:sqlite:")
+                    Pattern.compile("(?i)jdbc:sqlite:"),
+                    Pattern.compile("(?i)django\\.db\\.backends\\.sqlite3"),
+                    Pattern.compile("(?i)adapter:\\s*sqlite3"),
+                    Pattern.compile("(?i)sqlite3"),
+                    Pattern.compile("(?i)db\\.sqlite3")
             )
     );
 
@@ -90,6 +94,13 @@ public class DependencyDetector {
                     .filter(p -> !p.toString().contains(".git/"))
                     .forEach(path -> {
                         try {
+                            String filename = path.getFileName().toString().toLowerCase();
+
+                            // Physical SQLite file detection for legacy scanner
+                            if (filename.endsWith(".sqlite") || filename.endsWith(".sqlite3") || filename.equals("db.sqlite3") || filename.equals("database.sqlite") || filename.equals("app.db")) {
+                                databases.add("sqlite");
+                            }
+
                             // Only scan text files under 1MB
                             if (Files.size(path) > 1_000_000) return;
 

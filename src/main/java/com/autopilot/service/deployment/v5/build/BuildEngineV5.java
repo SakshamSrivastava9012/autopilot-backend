@@ -31,7 +31,29 @@ public class BuildEngineV5 {
         System.out.println("🏗️ Build Engine V5 — Starting build for deployment: " + deploymentId);
         long buildStart = System.currentTimeMillis();
 
+        // Stage 3 Audit: BuildPlan BEFORE
+        com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+            "BuildPlan",
+            "BEFORE",
+            null, null, null, null, null,
+            model.getFrameworks() != null ? model.getFrameworks().toString() : null,
+            null, null, null
+        );
+
         BuildPlan plan = strategyResolver.resolve(model);
+        plan.setServiceId(deploymentId);
+
+        // Stage 3 Audit: BuildPlan AFTER
+        com.autopilot.service.deployment.v5.runtime.contract.RuntimeContractAuditor.audit(
+            "BuildPlan",
+            "AFTER",
+            null,
+            null, null, null,
+            null,
+            model.getFrameworks() != null ? model.getFrameworks().toString() : null,
+            null, null, null
+        );
+
         System.out.println("   Strategy: " + plan.getStrategy() + " (confidence=" + plan.getConfidence() + "%)");
 
         // In a real implementation, this would invoke Docker build / Buildpack / Maven etc.
@@ -45,8 +67,8 @@ public class BuildEngineV5 {
                 .imageDigest("sha256:" + UUID.randomUUID().toString().replace("-", "").substring(0, 32))
                 .imageId(UUID.randomUUID().toString().substring(0, 12))
                 .runtime(plan.getBaseImage() != null ? plan.getBaseImage() : "custom")
-                .exposedPorts(plan.getExposedPorts())
-                .entrypoint(plan.getStartCommand())
+                .exposedPorts(Collections.emptyList())
+                .entrypoint(null)
                 .cmd(plan.getBuildCommand())
                 .labels(plan.getLabels())
                 .buildLogs(Collections.emptyList())
@@ -68,10 +90,19 @@ public class BuildEngineV5 {
         return new BuildResult(plan, artifact, report);
     }
 
-    @lombok.Value
     public static class BuildResult {
-        BuildPlan plan;
-        BuildArtifact artifact;
-        BuildReport report;
+        private final BuildPlan plan;
+        private final BuildArtifact artifact;
+        private final BuildReport report;
+
+        public BuildResult(BuildPlan plan, BuildArtifact artifact, BuildReport report) {
+            this.plan = plan;
+            this.artifact = artifact;
+            this.report = report;
+        }
+
+        public BuildPlan getPlan() { return plan; }
+        public BuildArtifact getArtifact() { return artifact; }
+        public BuildReport getReport() { return report; }
     }
 }

@@ -16,7 +16,7 @@ public class RuntimeVerificationPlatform {
 
     public VerificationReports.DeploymentQualityReport executeVerification(Map<String, Object> deploymentContext) {
         System.out.println("🛡️ Starting Runtime Verification Platform...");
-        
+
         List<VerificationReports.RuntimeVerificationReport> reports = new ArrayList<>();
         boolean criticalFailureFound = false;
 
@@ -27,7 +27,7 @@ public class RuntimeVerificationPlatform {
                     module.verify();
                     VerificationReports.RuntimeVerificationReport report = module.report();
                     reports.add(report);
-                    
+
                     if (report.getSeverity() == VerificationSeverity.CRITICAL && !report.isSuccess()) {
                         criticalFailureFound = true;
                         System.err.println("❌ CRITICAL Verification Failure in " + module.getClass().getSimpleName() + ": " + report.getDetails());

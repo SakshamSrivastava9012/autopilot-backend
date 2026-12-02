@@ -34,7 +34,7 @@ public class Diagnostics {
         }
 
         String maskedPassword = (password != null && password.length() > 4) ? password.substring(0, 3) + "***" : "***";
-        
+
         System.out.println("==================================================");
         System.out.println("📊 DATABASE RUNTIME CONFIGURATION DIAGNOSTICS");
         System.out.println("==================================================");

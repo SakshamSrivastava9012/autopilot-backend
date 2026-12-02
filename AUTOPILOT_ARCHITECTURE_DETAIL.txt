@@ -57,7 +57,7 @@ before matching files in its local root directory (`/usr/share/nginx/html`).
   server {
       listen 80;
       server_name localhost;
-      
+
       # 1. Base Path Rewrite
       # Strips the /app-37f5ef5b prefix transparently inside the container
       rewrite ^/app-37f5ef5b(/?.*)$ $1 last;
@@ -66,7 +66,7 @@ before matching files in its local root directory (`/usr/share/nginx/html`).
       location / {
           root /usr/share/nginx/html;
           index index.html index.htm;
-          
+
           # 3. SPA Fallback Routing
           # Forces Nginx to forward routing requests to index.html so React Router takes over.
           try_files $uri $uri/ /index.html;
@@ -126,7 +126,7 @@ server {
     # Strip Prefix: Enabled (Trailing slash on proxy_pass strips the matched prefix path)
     location /app-37f5ef5b/ {
         proxy_pass http://127.0.0.1:3103/;
-        
+
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -145,7 +145,7 @@ server {
     # Strip Prefix: Disabled (Requests are forwarded exactly as received)
     location /app-37f5ef5b-api/ {
         proxy_pass http://127.0.0.1:3104;
-        
+
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

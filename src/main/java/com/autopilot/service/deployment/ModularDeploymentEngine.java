@@ -26,7 +26,7 @@ public class ModularDeploymentEngine {
 
     public void execute(DeploymentManifest manifest) {
         System.out.println("🚀 Starting Modular Deployment Pipeline for: " + manifest.getDeploymentId());
-        
+
         List<CompatibilityModule> activeModules = modules.stream()
                 .filter(module -> module.supports(manifest))
                 .toList();
@@ -61,7 +61,7 @@ public class ModularDeploymentEngine {
             System.out.println("✅ Deployment successful!");
         } catch (Exception e) {
             System.err.println("❌ Deployment failed: " + e.getMessage());
-            
+
             // Phase 4: Rollback
             System.out.println("==== Phase 4: ROLLBACK ====");
             for (CompatibilityModule module : activeModules) {

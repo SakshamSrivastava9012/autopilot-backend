@@ -52,7 +52,7 @@ class DeploymentEngineUniversalTest {
     void testAdapterRegistryResolution() {
         FrameworkAdapterRegistry registry = new FrameworkAdapterRegistry();
         Path dummyPath = Path.of("/mock");
-        
+
         // Registering a custom dynamic adapter
         registry.registerAdapter(new com.autopilot.analyzer.adapters.FrameworkAdapter() {
             @Override
@@ -84,7 +84,7 @@ class DeploymentEngineUniversalTest {
         var match = registry.findMatchingAdapter(dummyPath, List.of("special-file.txt"));
         assertTrue(match.isPresent());
         assertEquals("SpecialCustom", match.get().detect(dummyPath, List.of("special-file.txt")));
-        
+
         DeploymentManifest manifest = match.get().generateManifest(dummyPath, List.of("special-file.txt"), new HashMap<>());
         assertEquals("custom-special", manifest.getFramework());
         assertEquals(9000, manifest.getPort());

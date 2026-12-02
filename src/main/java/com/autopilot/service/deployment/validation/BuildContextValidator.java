@@ -71,7 +71,7 @@ public class BuildContextValidator {
                 }
             }
             if (!foundAny) {
-                throw new IllegalArgumentException("Validation failed: build context " + buildContext + 
+                throw new IllegalArgumentException("Validation failed: build context " + buildContext +
                     " is invalid. Expected manifest file " + String.join(" or ", expected) + " is missing.");
             }
         }

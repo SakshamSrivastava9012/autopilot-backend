@@ -41,7 +41,7 @@ public class DeploymentValidationSuite {
             errors.addAll(assetErrors);
 
             // 3. Browser-Level Execution Verification
-            boolean isFrontend = "frontend".equalsIgnoreCase(ds.getRole()) || 
+            boolean isFrontend = "frontend".equalsIgnoreCase(ds.getRole()) ||
                                "SPA".equalsIgnoreCase(String.valueOf(ds.getRole())) ||
                                "STATIC_SITE".equalsIgnoreCase(String.valueOf(ds.getRole())) ||
                                "SSR".equalsIgnoreCase(String.valueOf(ds.getRole()));

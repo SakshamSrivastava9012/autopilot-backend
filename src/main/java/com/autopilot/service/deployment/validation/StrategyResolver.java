@@ -12,7 +12,7 @@ public class StrategyResolver {
 
         if (framework.contains("spring") || framework.contains("quarkus") || language.equals("java") || language.equals("kotlin")) {
             return new SpringBootFrameworkStrategy(service);
-        } else if (framework.contains("react") || framework.contains("next") || framework.contains("vue") || 
+        } else if (framework.contains("react") || framework.contains("next") || framework.contains("vue") ||
                    framework.contains("node") || framework.contains("express") || framework.contains("nest")) {
             return new ReactViteFrameworkStrategy(service);
         } else if (language.equals("python")) {
